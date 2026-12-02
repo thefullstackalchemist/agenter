@@ -8,7 +8,7 @@ export * from "./store.js";
 export * from "./chat.js";
 export * from "@agenters/shared";
 export * as platform from "./platform/index.js";
-export { homeDir, claudeManagedSettingsPath } from "./platform/index.js";
+export { homeDir, claudeManagedSettingsPath, type SecretStore } from "./platform/index.js";
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";

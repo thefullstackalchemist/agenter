@@ -6,7 +6,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import type { ChatAttachment, ChatCapability, ChatRun, ChatStartOptions, ChatStreamEvent } from "@agenters/core";
+import type { ChatAttachment, ChatCapability, ChatRun, ChatStartOptions, ChatStreamEvent, ScoutRunOptions } from "@agenters/core";
 import { homeDir, platform } from "@agenters/core";
 import { toBlocks } from "./history.js";
 import { summarizeTool } from "./normalize.js";
@@ -17,6 +17,45 @@ export function findClaude(): string | undefined {
   return process.env.AGENTERS_CLAUDE_BIN || platform.findExecutable("claude", [path.join(homeDir(), ".claude", "local")]);
 }
 
+const STREAM_ARGS = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages"];
+
+function chatArgs(opts: ChatStartOptions): string[] {
+  // `--permission-prompt-tool stdio`: when a tool needs permission, Claude Code sends a `control_request`
+  // (subtype can_use_tool) on stdout and waits for our `control_response` on stdin, so the user can
+  // answer in Agenters. Without it, print mode denies anything that would prompt. This is the protocol
+  // the Agent SDK uses; it isn't documented for direct use, so the parsing below is defensive.
+  const args = [...STREAM_ARGS, "--permission-prompt-tool", "stdio"];
+  if (opts.resumeSessionId) args.push("--resume", opts.resumeSessionId);
+  if (opts.model) args.push("--model", opts.model);
+  if (opts.permissionMode) args.push("--permission-mode", opts.permissionMode);
+  return args;
+}
+
+/** Built-in tools a scout gets: read and search files, nothing else. */
+export const SCOUT_TOOLS = ["Read", "Grep", "Glob"];
+const MCP_TOOL_RE = /^[A-Za-z0-9_-]+$/;
+
+/**
+ * Read-only, memoryless run (flags per `claude --help`, v2.1):
+ * - `--tools Read,Grep,Glob`: no Edit/Write/Bash/Web tools exist in the session at all.
+ * - `--restricted`: ignores user/project/local settings files (their allow rules, hooks and MCP servers), keeps
+ *   file tools inside the working directory, and refuses bypassPermissions.
+ * - `--strict-mcp-config --mcp-config <file>`: only the scout's connector.
+ * - `--allowedTools mcp__scout__<tool>` for the tools the user allowed, and `--permission-prompts none` so anything
+ *   else that would need permission is denied without asking.
+ * - `--no-session-persistence` and CLAUDE_CODE_DISABLE_AUTO_MEMORY=1: nothing saved, nothing remembered.
+ * The project's CLAUDE.md still loads: that's the repo context a scout should have.
+ */
+export function scoutArgs(opts: ScoutRunOptions): string[] {
+  const args = [...STREAM_ARGS, "--tools", SCOUT_TOOLS.join(","), "--restricted", "--strict-mcp-config", "--permission-prompts", "none", "--no-session-persistence"];
+  args.push("--mcp-config", opts.mcpConfigFile ?? JSON.stringify({ mcpServers: {} }));
+  const allowed = opts.allowedTools.filter((t) => MCP_TOOL_RE.test(t)).map((t) => `mcp__scout__${t}`);
+  if (allowed.length) args.push("--allowedTools", allowed.join(","));
+  if (opts.model) args.push("--model", opts.model);
+  args.push("--append-system-prompt", opts.instructions);
+  return args;
+}
+
 class ClaudeChatRun implements ChatRun {
   sessionId: string | undefined;
   private proc: ChildProcessWithoutNullStreams | undefined;
@@ -25,16 +64,8 @@ class ClaudeChatRun implements ChatRun {
   private apiMessageId = "";
   private announced = false;
 
-  constructor(bin: string, opts: ChatStartOptions) {
+  constructor(bin: string, opts: ChatStartOptions, args: string[] = chatArgs(opts)) {
     this.sessionId = opts.resumeSessionId;
-    // `--permission-prompt-tool stdio`: when a tool needs permission, Claude Code sends a `control_request`
-    // (subtype can_use_tool) on stdout and waits for our `control_response` on stdin, so the user can
-    // answer in Agenters. Without it, print mode denies anything that would prompt. This is the protocol
-    // the Agent SDK uses; it isn't documented for direct use, so the parsing below is defensive.
-    const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio"];
-    if (opts.resumeSessionId) args.push("--resume", opts.resumeSessionId);
-    if (opts.model) args.push("--model", opts.model);
-    if (opts.permissionMode) args.push("--permission-mode", opts.permissionMode);
     const env: NodeJS.ProcessEnv = { ...process.env, ...opts.env, AGENTERS_DRIVEN: "1" };
     delete env.ELECTRON_RUN_AS_NODE; // the desktop app's runtime flag must not leak into Claude Code
     delete env.AGENTERS_UI_DIR; // daemon-internal settings; the agent and its tools don't need them
@@ -182,5 +213,10 @@ export const claudeChat: ChatCapability = {
     const bin = findClaude();
     if (!bin) throw new Error("Claude Code (`claude`) was not found");
     return new ClaudeChatRun(bin, opts);
+  },
+  startScout(opts) {
+    const bin = findClaude();
+    if (!bin) throw new Error("Claude Code (`claude`) was not found");
+    return new ClaudeChatRun(bin, { cwd: opts.cwd, prompt: opts.prompt, env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } }, scoutArgs(opts));
   },
 };

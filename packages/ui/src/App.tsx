@@ -9,8 +9,13 @@ import { NewChat } from "./NewChat";
 import { UsageMeter } from "./UsageMeter";
 import { HubLogo as Logo } from "./components/HubLogo";
 import { AgentsProvider } from "./agents";
+import { SettingsView } from "./SettingsView";
+import { parseScoutRoute, type ScoutRoute } from "./scouts/routes";
+import { ScoutsHome } from "./scouts/ScoutsHome";
+import { ScoutSetup } from "./scouts/ScoutSetup";
+import { ScoutView } from "./scouts/ScoutView";
 
-type Route = { name: "list" } | { name: "session"; id: string } | { name: "search"; q: string } | { name: "new" };
+type Route = { name: "list" } | { name: "session"; id: string } | { name: "search"; q: string } | { name: "new"; cwd?: string } | { name: "settings" } | ScoutRoute;
 
 function parseRoute(): Route {
   const h = location.hash.replace(/^#/, "");
@@ -18,7 +23,11 @@ function parseRoute(): Route {
   if (s) return { name: "session", id: decodeURIComponent(s[1]!) };
   const q = /^\/search\/(.*)$/.exec(h);
   if (q) return { name: "search", q: decodeURIComponent(q[1]!) };
-  if (h === "/new") return { name: "new" };
+  const n = /^\/new(?:\/(.+))?$/.exec(h);
+  if (n) return { name: "new", cwd: n[1] ? decodeURIComponent(n[1]) : undefined };
+  if (h === "/settings") return { name: "settings" };
+  const scout = parseScoutRoute(h);
+  if (scout) return scout;
   return { name: "list" };
 }
 
@@ -224,6 +233,14 @@ export function App() {
           </svg>
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats, commands, files…" aria-label="Search across sessions" />
         </form>
+        <nav className="top-nav" aria-label="Sections">
+          <a href="#/scouts" className={route.name.startsWith("scout") ? "on" : ""}>
+            Scouts
+          </a>
+          <a href="#/settings" className={route.name === "settings" ? "on" : ""}>
+            Settings
+          </a>
+        </nav>
         {api && <UsageMeter api={api} />}
         <span className={`conn ${connected ? "on" : ""}`} title={connected ? "Live: connected to the daemon" : "Not connected to the daemon"}>
           <i />
@@ -245,10 +262,15 @@ export function App() {
           <SessionList sessions={sessions} selectedId={selectedId} showProject={selectedProjects.length !== 1} />
         </section>
         <Resizer width={listWidth} onChange={setListWidth} />
-        <section className={`pane detail-pane ${route.name === "session" ? "flush" : ""}`}>
+        <section className={`pane detail-pane ${route.name === "session" || route.name === "scout" ? "flush" : ""}`}>
           {route.name === "session" && <SessionView key={route.id} api={api} id={route.id} tick={tick} onChanged={loadAll} />}
           {route.name === "search" && <SearchView api={api} q={route.q} tick={tick} />}
-          {route.name === "new" && <NewChat api={api} projects={projects} project={selectedProjects[0] ?? null} />}
+          {route.name === "new" && <NewChat key={route.cwd ?? ""} api={api} projects={projects} project={route.cwd ?? selectedProjects[0] ?? null} />}
+          {route.name === "settings" && <SettingsView api={api} />}
+          {route.name === "scouts" && <ScoutsHome api={api} />}
+          {route.name === "scout-new" && <ScoutSetup key={`new-${route.kit}`} api={api} projects={projects} kitId={route.kit} />}
+          {route.name === "scout-edit" && <ScoutSetup key={`edit-${route.id}`} api={api} projects={projects} scoutId={route.id} />}
+          {route.name === "scout" && <ScoutView key={route.id} api={api} id={route.id} conversation={route.conversation} />}
           {route.name === "list" && (
             <div className="empty-detail">
               <div>

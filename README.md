@@ -59,6 +59,14 @@ The app attaches to a daemon that is already running (e.g. one started from the 
 
 The daemon also runs fine without the app: `agenters start`.
 
+## Scouts and settings
+
+**Scouts** are read-only specialists for a project: MongoDB, Datadog, Elastic, or any MCP server. Each
+conversation starts fresh. See [docs/SCOUTS.md](docs/SCOUTS.md).
+
+**Settings → Harness model** configures the model that will orchestrate automation: Ollama (local) or
+OpenRouter (cloud, explicit opt-in). API keys are stored in the macOS Keychain.
+
 ## Claude Code hook events used
 
 All names and fields come from the [Claude Code hooks reference](https://code.claude.com/docs/en/hooks) and the [settings](https://code.claude.com/docs/en/settings) / [MCP](https://code.claude.com/docs/en/mcp) docs, read on 2026-12-02 against Claude Code 2.1.334. The list lives in `packages/adapter-claude-code/src/events.ts`.

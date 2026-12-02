@@ -1,5 +1,31 @@
-import type { AgentBrand, SessionActivity, UsageState } from "@agenters/shared";
-export type { AgentBrand, SessionActivity, UsageState };
+import type { AgentBrand, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState } from "@agenters/shared";
+export type { AgentBrand, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState };
+
+export interface ProviderTest {
+  ok: boolean;
+  models: string[];
+  detail?: string;
+  error?: string;
+}
+
+export interface ScoutProbe {
+  ok: boolean;
+  tools: ScoutTool[];
+  server?: string | null;
+  error?: string;
+  note?: string;
+}
+
+/** Body for creating or editing a scout. `secrets`: a string sets it, null clears it, missing keeps it. */
+export interface ScoutInput {
+  kit: string;
+  name: string;
+  project: string;
+  instructions: string;
+  values: Record<string, string>;
+  secrets: Record<string, string | null>;
+  allowedTools: string[];
+}
 
 export type Status = "idle" | "running" | "waiting" | "ended";
 
@@ -197,6 +223,50 @@ export class Api {
   }
   decide(id: string, decision: "allow" | "deny", scope: "once" | "tool" | "all" = "once") {
     return this.req<{ ok: boolean }>(`/api/approvals/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ decision, scope }) });
+  }
+
+  settings() {
+    return this.req<{ provider: ProviderSettings | null; secretStore: "keychain" | "file" }>("/api/settings");
+  }
+  saveProvider(body: { kind: ProviderKind; baseUrl: string; model: string; apiKey?: string | null }) {
+    return this.req<{ provider: ProviderSettings }>("/api/settings/provider", { method: "PUT", body: JSON.stringify(body) });
+  }
+  removeProvider() {
+    return this.req<{ provider: null }>("/api/settings/provider", { method: "DELETE" });
+  }
+  testProvider(body: { kind: ProviderKind; baseUrl: string; apiKey?: string }) {
+    return this.req<ProviderTest>("/api/settings/provider/test", { method: "POST", body: JSON.stringify(body) });
+  }
+
+  scoutKits() {
+    return this.req<{ kits: ScoutKitInfo[]; agent: string | null }>("/api/scouts/kits");
+  }
+  scouts() {
+    return this.req<{ scouts: ScoutInfo[] }>("/api/scouts").then((r) => r.scouts);
+  }
+  scout(id: string) {
+    return this.req<{ scout: ScoutInfo; missing: string[]; conversations: ScoutConversationSummary[] }>(`/api/scouts/${encodeURIComponent(id)}`);
+  }
+  createScout(body: ScoutInput) {
+    return this.req<{ scout: ScoutInfo }>("/api/scouts", { method: "POST", body: JSON.stringify(body) }).then((r) => r.scout);
+  }
+  updateScout(id: string, body: ScoutInput) {
+    return this.req<{ scout: ScoutInfo }>(`/api/scouts/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }).then((r) => r.scout);
+  }
+  deleteScout(id: string) {
+    return this.req<{ ok: boolean }>(`/api/scouts/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+  probeScout(body: { kit: string; values: Record<string, string>; secrets: Record<string, string | null>; scoutId?: string }) {
+    return this.req<ScoutProbe>("/api/scouts/probe", { method: "POST", body: JSON.stringify(body) });
+  }
+  askScout(id: string, text: string, conversationId?: string) {
+    return this.req<{ conversationId: string }>(`/api/scouts/${encodeURIComponent(id)}/ask`, { method: "POST", body: JSON.stringify({ text, conversationId }) });
+  }
+  scoutConversation(id: string, cid: string) {
+    return this.req<{ summary: ScoutConversationSummary; messages: ChatMessage[]; busy: boolean }>(`/api/scouts/${encodeURIComponent(id)}/conversations/${encodeURIComponent(cid)}`);
+  }
+  scoutAction(id: string, cid: string, action: "stop" | "interrupt") {
+    return this.req<{ ok: boolean }>(`/api/scouts/${encodeURIComponent(id)}/conversations/${encodeURIComponent(cid)}/${action}`, { method: "POST" });
   }
 
   sessions(params: { status?: string; projects?: string[] } = {}) {

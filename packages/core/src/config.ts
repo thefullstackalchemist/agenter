@@ -3,6 +3,14 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { agentersPaths } from "./paths.js";
 import { privateFileMode } from "./platform/index.js";
+import type { ProviderKind } from "@agenters/shared";
+
+/** The harness model. The API key is in the secret store under `provider:<kind>`. */
+export interface ProviderConfig {
+  kind: ProviderKind;
+  baseUrl: string;
+  model: string;
+}
 
 export interface AgentersConfig {
   version: 1;
@@ -17,6 +25,7 @@ export interface AgentersConfig {
   };
   /** Extra agent plug-ins: npm module names or absolute paths to modules default-exporting an AgentAdapter. */
   plugins?: string[];
+  provider?: ProviderConfig;
 }
 
 export const DEFAULT_PORT = 47821;
@@ -44,10 +53,17 @@ export function loadConfig(file = agentersPaths().configFile): AgentersConfig | 
         timeoutSec: Math.min(Math.max(raw.approvals?.timeoutSec ?? 25, 1), 100),
       },
       plugins: Array.isArray(raw.plugins) ? raw.plugins.filter((p): p is string => typeof p === "string") : undefined,
+      provider: parseProvider(raw.provider),
     };
   } catch {
     return undefined;
   }
+}
+
+function parseProvider(v: unknown): ProviderConfig | undefined {
+  const p = v as Partial<ProviderConfig> | undefined;
+  if (!p || (p.kind !== "openrouter" && p.kind !== "ollama") || typeof p.baseUrl !== "string" || typeof p.model !== "string") return undefined;
+  return { kind: p.kind, baseUrl: p.baseUrl, model: p.model };
 }
 
 export function saveConfig(cfg: AgentersConfig, file = agentersPaths().configFile): void {

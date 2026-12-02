@@ -29,6 +29,8 @@ export class Router {
   get = (p: string, h: Handler) => this.on("GET", p, h);
   post = (p: string, h: Handler) => this.on("POST", p, h);
   patch = (p: string, h: Handler) => this.on("PATCH", p, h);
+  put = (p: string, h: Handler) => this.on("PUT", p, h);
+  delete = (p: string, h: Handler) => this.on("DELETE", p, h);
 
   match(method: string, pathname: string): { handler: Handler; params: Record<string, string> } | undefined {
     const parts = split(pathname).map(decodeURIComponent);

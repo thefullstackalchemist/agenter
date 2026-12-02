@@ -16,6 +16,10 @@ function loadDraft(key: string | undefined): { text: string; images: ImageAttach
     return { text: "", images: [] };
   }
 }
+/** Put text into a composer's draft (e.g. a scout finding handed to a new chat). */
+export function setDraft(key: string, text: string) {
+  saveDraft(key, text, []);
+}
 function saveDraft(key: string | undefined, text: string, images: ImageAttachment[]) {
   if (!key) return;
   if (text || images.length) drafts.set(key, { text, images });
