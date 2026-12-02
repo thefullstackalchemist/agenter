@@ -96,6 +96,18 @@ export function sessionRoutes(r: Router, ctx: DaemonContext) {
     return { session, event: ev };
   });
 
+  // Delete from Agenters only (the agent's own history files stay). Refused while the chat is running.
+  r.delete("/api/sessions/:id", ({ params }) => {
+    const s = sessionOr404(params.id!);
+    if (s.kind !== "session") throw new HttpError(400, "delete the main chat; its subagents go with it");
+    if (ctx.chats.status(s.id).active) throw new HttpError(409, "This chat is running in Agenters. Stop it first.");
+    const live = ctx.live.forSession(s);
+    if (live) throw new HttpError(409, `This chat is open in a terminal (pid ${live.pid}). Close it first.`);
+    const removed = store.deleteSession(s.id);
+    ctx.broadcast("sessions", { deleted: removed });
+    return { ok: true, removed: removed.length };
+  });
+
   // "Continue here": stop the terminal copy so Agenters can resume without two writers.
   r.post("/api/sessions/:id/takeover", async ({ params }) => {
     const s = sessionOr404(params.id!);

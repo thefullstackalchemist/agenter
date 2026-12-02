@@ -36,6 +36,7 @@ export function ingestRoutes(r: Router, ctx: DaemonContext) {
     const driven = env.driven === true;
     if (driven) ctx.drivenSessions.add(ev.parentSessionId ?? ev.sessionId);
     const result = store.ingest(ev, enrich(ev, adapter));
+    if (!result) return { ok: true }; // a chat the user deleted
     ctx.broadcast("event", { event: result.event, session: ctx.decorate(store.getSession(ev.sessionId)!) });
     if (ev.child) ctx.broadcast("session", store.getSession(ev.child.sessionId));
 

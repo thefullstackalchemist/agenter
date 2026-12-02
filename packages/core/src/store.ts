@@ -105,6 +105,42 @@ export class Store {
       `);
       this.db.pragma("user_version = 2");
     }
+    if (v < 3) {
+      // Chats the user deleted. History sync must not bring them back from the agent's own files.
+      this.db.exec(`CREATE TABLE IF NOT EXISTS deleted_sessions (id TEXT PRIMARY KEY, deleted_at TEXT NOT NULL);`);
+      this.db.pragma("user_version = 3");
+    }
+  }
+
+  isDeleted(id: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM deleted_sessions WHERE id = ?").get(id);
+  }
+
+  /**
+   * Delete a chat from Agenters: the session, its subagents, their events and access rows. Only Agenters'
+   * record goes; the agent's own transcript files are untouched. Returns the ids removed.
+   */
+  deleteSession(id: string): string[] {
+    return this.db.transaction(() => {
+      const ids: string[] = [];
+      const queue = [id];
+      while (queue.length) {
+        const cur = queue.shift()!;
+        if (ids.includes(cur) || !this.getSession(cur)) continue;
+        ids.push(cur);
+        for (const c of this.db.prepare("SELECT id FROM sessions WHERE parent_session_id = ?").all(cur) as { id: string }[]) queue.push(c.id);
+      }
+      if (!ids.length) return ids;
+      const marks = ids.map(() => "?").join(",");
+      this.db.prepare(`UPDATE sessions SET forked_from = NULL WHERE forked_from IN (${marks})`).run(...ids);
+      this.db.prepare(`DELETE FROM access WHERE session_id IN (${marks})`).run(...ids);
+      this.db.prepare(`DELETE FROM events WHERE session_id IN (${marks})`).run(...ids);
+      // Children first (they reference their parent).
+      for (const x of [...ids].reverse()) this.db.prepare("DELETE FROM sessions WHERE id = ?").run(x);
+      const now = new Date().toISOString();
+      for (const x of ids) this.db.prepare("INSERT OR REPLACE INTO deleted_sessions (id, deleted_at) VALUES (?, ?)").run(x, now);
+      return ids;
+    })();
   }
 
   close(): void {
@@ -219,8 +255,17 @@ export class Store {
   }
 
   /** Write one normalized event. Payload and summary are redacted here, before anything touches disk. */
-  ingest(ev: AgenterEvent, extra: { gitBranch?: string; projectDir?: string } = {}): IngestResult {
-    return this.db.transaction((): IngestResult => {
+  /**
+   * Record a hook event. Events for a deleted chat are dropped, unless the user starts using it again
+   * (a new prompt or session start), which brings it back.
+   */
+  ingest(ev: AgenterEvent, extra: { gitBranch?: string; projectDir?: string } = {}): IngestResult | undefined {
+    return this.db.transaction((): IngestResult | undefined => {
+      const root = ev.parentSessionId ?? ev.sessionId;
+      if (this.isDeleted(root)) {
+        if (ev.parentSessionId || (ev.type !== "session.start" && ev.type !== "prompt")) return undefined;
+        this.db.prepare("DELETE FROM deleted_sessions WHERE id = ?").run(root);
+      }
       if (ev.parentSessionId) {
         this.upsertSession(ev.parentSessionId, { agent: ev.agent, externalId: ev.externalSessionId, kind: "session", ts: ev.ts, cwd: ev.cwd });
       }
@@ -313,6 +358,7 @@ export class Store {
     transcriptPath?: string;
     origin?: "history" | "agenters";
   }): boolean {
+    if (this.isDeleted(s.id)) return false;
     const existing = this.getSession(s.id);
     if (!existing) {
       this.db
