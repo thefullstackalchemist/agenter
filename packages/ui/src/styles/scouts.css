@@ -86,3 +86,44 @@
   .finding { grid-template-columns: 1fr; }
   .top-nav a { padding: 5px 6px; }
 }
+
+/* Connections and Activity. */
+.top-nav .count { margin-left: 5px; font-size: 11px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: var(--on-accent); }
+.conn-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.conn-row:first-of-type { border-top: 0; }
+.conn-text { flex: 1; min-width: 200px; display: grid; gap: 2px; }
+.conn-row button:not(.ghost) { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 5px 12px; font-size: 13px; font-weight: 700; }
+.card .row > button:not(.primary):not(.ghost) { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 5px 12px; font-size: 13px; font-weight: 700; }
+.sub-form { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-top: 8px; background: var(--bg); }
+.sub-form h3 { font-size: 14px; margin: 0; }
+.search-input { padding: 7px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; }
+.repo-list { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.repo-list li { padding: 6px 10px; }
+.repo-list li + li { border-top: 1px solid var(--border); }
+.repo-list label { display: flex; align-items: center; gap: 8px; }
+.repo-list .mono { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+
+.activity { max-width: 860px; display: grid; gap: 12px; align-content: start; }
+.activity-head { display: flex; align-items: center; gap: 12px; }
+.activity-head h1 { font-size: 22px; margin: 0; flex: 1; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chips button { border: 1px solid var(--border); background: var(--surface); border-radius: 99px; padding: 4px 12px; font-size: 13px; font-weight: 700; }
+.chips button.on { border-color: var(--accent); background: var(--accent-soft); }
+.activity select { padding: 5px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
+.activity-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
+.act { padding: 10px 14px; display: grid; gap: 4px; border-left: 3px solid transparent; }
+.act + .act { border-top: 1px solid var(--border); }
+.act.unread { border-left-color: var(--accent); }
+.act-top { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.act-type { font-weight: 800; font-size: 13px; flex: none; }
+.act.ci-failed .act-type { color: var(--red); }
+.act.ci-passed .act-type { color: var(--green); }
+.act.pr-review_requested .act-type { color: var(--violet); }
+.act-where { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.act-meta { display: flex; gap: 10px; flex-wrap: wrap; }
+.act-body { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; max-height: 9.5em; overflow: hidden; }
+.act a { font-size: 12.5px; font-weight: 700; color: var(--accent); justify-self: start; }
+@media (max-width: 760px) {
+  .act-top { flex-wrap: wrap; }
+  .act-where { white-space: normal; }
+}

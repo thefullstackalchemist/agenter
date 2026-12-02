@@ -1,4 +1,5 @@
 import http from "node:http";
+import path from "node:path";
 import { agentersPaths, platform, sessionActivity, type AgentAdapter, type AgentersConfig, type SecretStore, type SessionRow, type Store } from "@agenters/core";
 import { Approvals } from "./approvals.js";
 import { ChatManager } from "./chats.js";
@@ -10,6 +11,8 @@ import { approvalRoutes } from "./routes/approvals.js";
 import { chatRoutes } from "./routes/chat.js";
 import { ingestRoutes } from "./routes/ingest.js";
 import { miscRoutes } from "./routes/misc.js";
+import { connectionRoutes } from "./routes/connections.js";
+import { ConnectionsService } from "./githost/service.js";
 import { scoutRoutes } from "./routes/scouts.js";
 import { sessionRoutes } from "./routes/sessions.js";
 import { settingsRoutes } from "./routes/settings.js";
@@ -43,6 +46,8 @@ export interface DaemonOptions {
   /** How often to refresh plan usage while a client is connected (ms). 0 turns polling off (tests). Default 3 min. */
   usagePollMs?: number;
   log?: (msg: string) => void;
+  /** How often to look for connections due a check (ms). 0 turns polling off (tests). Default 15s. */
+  connectionsTickMs?: number;
   /** Secret store (default: the OS keychain, or ~/.agenters/secrets.json where there is none). */
   secrets?: SecretStore;
 }
@@ -77,6 +82,8 @@ export function createDaemon(opts: DaemonOptions) {
   const scoutStore = new ScoutStore(paths.scoutsDir, paths.scoutLogsDir, secrets);
   const scouts = new ScoutManager(scoutStore, adapters, paths.runDir, broadcast, log);
   scouts.sweep();
+  const connections = new ConnectionsService(path.join(paths.home, "connections.json"), path.join(paths.dataDir, "remote-events.json"), secrets, broadcast, log);
+  connections.start(opts.connectionsTickMs ?? 15_000);
   const usage = new UsageService(adapters, (u) => broadcast("usage", u), opts.usagePollMs ?? 3 * 60_000, () => clients.size > 0);
 
   function decorate(s: SessionRow): DecoratedSession {
@@ -106,6 +113,7 @@ export function createDaemon(opts: DaemonOptions) {
     secrets,
     scoutStore,
     scouts,
+    connections,
     drivenSessions: new Set(),
     decorate,
     syncHistory: () => {
@@ -155,6 +163,7 @@ export function createDaemon(opts: DaemonOptions) {
   miscRoutes(router, ctx);
   settingsRoutes(router, ctx);
   scoutRoutes(router, ctx);
+  connectionRoutes(router, ctx);
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const port = (server.address() as { port: number } | null)?.port;
@@ -207,6 +216,7 @@ export function createDaemon(opts: DaemonOptions) {
       live.close();
       chats.closeAll();
       scouts.closeAll();
+      connections.close();
       approvals.releaseAll();
       for (const c of clients) c.res.end();
       await new Promise<void>((r) => server.close(() => r()));

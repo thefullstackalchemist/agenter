@@ -1,3 +1,5 @@
+import type { ConnectionInfo, GitHostKind, GitHostKindInfo, RemoteEvent, RepoRef } from "@agenters/shared";
+export type { ConnectionInfo, GitHostKind, GitHostKindInfo, RemoteEvent, RepoRef };
 import type { AgentBrand, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState } from "@agenters/shared";
 export type { AgentBrand, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState };
 
@@ -236,6 +238,35 @@ export class Api {
   }
   testProvider(body: { kind: ProviderKind; baseUrl: string; apiKey?: string }) {
     return this.req<ProviderTest>("/api/settings/provider/test", { method: "POST", body: JSON.stringify(body) });
+  }
+
+  connections() {
+    return this.req<{ connections: ConnectionInfo[]; hosts: GitHostKindInfo[]; unread: number }>("/api/connections");
+  }
+  addConnection(body: { kind: GitHostKind; token: string; email?: string; baseUrl?: string }) {
+    return this.req<{ connection: ConnectionInfo }>("/api/connections", { method: "POST", body: JSON.stringify(body) }).then((r) => r.connection);
+  }
+  connectionRepos(id: string) {
+    return this.req<{ repos: RepoRef[] }>(`/api/connections/${encodeURIComponent(id)}/repos`).then((r) => r.repos);
+  }
+  setConnectionRepos(id: string, repos: string[]) {
+    return this.req<{ connection: ConnectionInfo }>(`/api/connections/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ repos }) }).then((r) => r.connection);
+  }
+  removeConnection(id: string) {
+    return this.req<{ ok: boolean }>(`/api/connections/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+  pollConnection(id: string) {
+    return this.req<{ added: number; error?: string }>(`/api/connections/${encodeURIComponent(id)}/poll`, { method: "POST" });
+  }
+  remoteEvents(params: { repo?: string; type?: string; unread?: boolean } = {}) {
+    const q = new URLSearchParams();
+    if (params.repo) q.set("repo", params.repo);
+    if (params.type) q.set("type", params.type);
+    if (params.unread) q.set("unread", "1");
+    return this.req<{ events: RemoteEvent[]; unread: number }>(`/api/remote-events?${q}`);
+  }
+  markRemoteRead(ids: string[] | "all") {
+    return this.req<{ unread: number }>("/api/remote-events/read", { method: "POST", body: JSON.stringify(ids === "all" ? { all: true } : { ids }) });
   }
 
   scoutKits() {

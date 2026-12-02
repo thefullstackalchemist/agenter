@@ -64,6 +64,9 @@ The daemon also runs fine without the app: `agenters start`.
 **Scouts** are read-only specialists for a project: MongoDB, Datadog, Elastic, or any MCP server. Each
 conversation starts fresh. See [docs/SCOUTS.md](docs/SCOUTS.md).
 
+**Connections** watch GitHub and Bitbucket Cloud repos for PR comments, reviews and pipeline results
+(read-only), shown under **Activity**. See [docs/CONNECTIONS.md](docs/CONNECTIONS.md).
+
 **Settings → Harness model** configures the model that will orchestrate automation: Ollama (local) or
 OpenRouter (cloud, explicit opt-in). API keys are stored in the macOS Keychain.
 

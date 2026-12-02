@@ -2,6 +2,8 @@
  * Desktop app entry: menu-bar icon + panel, notch island, notifications, and the main window. All data
  * comes from the local daemon (started here unless the CLI already runs one).
  */
+import type { RemoteEvent } from "@agenters/shared";
+import { describe as describeRemote, worthNotifying } from "./remote-notify.js";
 import { app, BrowserWindow, Notification, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
@@ -146,6 +148,12 @@ function onStreamEvent(type: string, data: Record<string, unknown>) {
         notifier.show({ key: `approval:${a.id}`, title: `${model.agentName(a.agent)} wants permission`, body: stripPermissionPrefix(a.summary), sessionId: a.sessionId, approvalId: a.id });
       return;
     }
+    case "remote": {
+      const events = ((data as { events?: RemoteEvent[] }).events ?? []).filter(worthNotifying);
+      if (events.length > 3) return notifier.show({ key: "remote:batch", title: `${events.length} updates on your repos`, body: "Comments, reviews and pipelines", route: "/activity" });
+      for (const e of events) notifier.show({ key: `remote:${e.id}`, ...describeRemote(e), route: "/activity" });
+      return;
+    }
     case "approval.resolved":
     case "approval.expired":
       model.removeApproval(data.id as string);
@@ -200,7 +208,7 @@ app.whenReady().then(async () => {
   if (platform.isMac()) app.dock?.hide(); // menu-bar app
   client = new DaemonClient(ensureConfig(), { entry: path.join(here, "daemon.mjs"), uiDir, hookSource, packaged });
   model = new DesktopModel(client, render);
-  notifier = new Notifier({ decide: (id, d) => void decide(id, d), openSession: (id) => openUi(id) });
+  notifier = new Notifier({ decide: (id, d) => void decide(id, d), openSession: (id) => openUi(id), openRoute: (route) => openUi(undefined, route) });
   if (platform.trayHasClickEvents())
     panel = new PanelWindow(
       { uiDir, preload: path.join(here, "preload-panel.cjs") },

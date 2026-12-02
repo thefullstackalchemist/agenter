@@ -10,12 +10,13 @@ import { UsageMeter } from "./UsageMeter";
 import { HubLogo as Logo } from "./components/HubLogo";
 import { AgentsProvider } from "./agents";
 import { SettingsView } from "./SettingsView";
+import { ActivityView } from "./ActivityView";
 import { parseScoutRoute, type ScoutRoute } from "./scouts/routes";
 import { ScoutsHome } from "./scouts/ScoutsHome";
 import { ScoutSetup } from "./scouts/ScoutSetup";
 import { ScoutView } from "./scouts/ScoutView";
 
-type Route = { name: "list" } | { name: "session"; id: string } | { name: "search"; q: string } | { name: "new"; cwd?: string } | { name: "settings" } | ScoutRoute;
+type Route = { name: "list" } | { name: "session"; id: string } | { name: "search"; q: string } | { name: "new"; cwd?: string } | { name: "settings" } | { name: "activity" } | ScoutRoute;
 
 function parseRoute(): Route {
   const h = location.hash.replace(/^#/, "");
@@ -26,6 +27,7 @@ function parseRoute(): Route {
   const n = /^\/new(?:\/(.+))?$/.exec(h);
   if (n) return { name: "new", cwd: n[1] ? decodeURIComponent(n[1]) : undefined };
   if (h === "/settings") return { name: "settings" };
+  if (h === "/activity") return { name: "activity" };
   const scout = parseScoutRoute(h);
   if (scout) return scout;
   return { name: "list" };
@@ -128,6 +130,7 @@ export function App() {
   const [connected, setConnected] = useState(false);
   const [hooksMissing, setHooksMissing] = useState<string[]>([]);
   const [tick, setTick] = useState(0);
+  const [unread, setUnread] = useState(0);
   const [listWidth, setListWidth] = useState(loadListWidth);
   const [query, setQuery] = useState(route.name === "search" ? route.q : "");
   const refreshTimer = useRef<number>();
@@ -153,9 +156,14 @@ export function App() {
   }, [api]);
 
   useEffect(() => {
+    api?.connections().then((r) => setUnread(r.unread), () => {});
+  }, [api]);
+
+  useEffect(() => {
     if (!api) return;
     const stop = api.stream((type, data) => {
       api.dispatch(type, data);
+      if (type === "remote" || type === "remote.read") setUnread((data as { unread: number }).unread);
       if (type === "chat" && (data as { event?: { type?: string } }).event?.type === "delta") return; // too chatty to refresh lists
       if (!["event", "session", "sessions", "chat", "live"].includes(type)) return;
       window.clearTimeout(refreshTimer.current);
@@ -234,6 +242,9 @@ export function App() {
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats, commands, files…" aria-label="Search across sessions" />
         </form>
         <nav className="top-nav" aria-label="Sections">
+          <a href="#/activity" className={route.name === "activity" ? "on" : ""}>
+            Activity{unread > 0 && <span className="count">{unread > 99 ? "99+" : unread}</span>}
+          </a>
           <a href="#/scouts" className={route.name.startsWith("scout") ? "on" : ""}>
             Scouts
           </a>
@@ -267,6 +278,7 @@ export function App() {
           {route.name === "search" && <SearchView api={api} q={route.q} tick={tick} />}
           {route.name === "new" && <NewChat key={route.cwd ?? ""} api={api} projects={projects} project={route.cwd ?? selectedProjects[0] ?? null} />}
           {route.name === "settings" && <SettingsView api={api} />}
+          {route.name === "activity" && <ActivityView api={api} />}
           {route.name === "scouts" && <ScoutsHome api={api} />}
           {route.name === "scout-new" && <ScoutSetup key={`new-${route.kit}`} api={api} projects={projects} kitId={route.kit} />}
           {route.name === "scout-edit" && <ScoutSetup key={`edit-${route.id}`} api={api} projects={projects} scoutId={route.id} />}

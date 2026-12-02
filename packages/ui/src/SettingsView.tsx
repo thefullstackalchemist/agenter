@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { PROVIDER_DEFAULTS } from "@agenters/shared";
 import type { Api, ProviderKind, ProviderSettings, ProviderTest } from "./api";
+import { ConnectionsCard } from "./ConnectionsCard";
 
 /** Settings: the harness model provider (OpenRouter or Ollama). */
 export function SettingsView({ api }: { api: Api }) {
@@ -20,6 +21,7 @@ export function SettingsView({ api }: { api: Api }) {
         </p>
         {saved === undefined ? <div className="empty">Loading…</div> : <ProviderForm api={api} saved={saved} store={store} onSaved={setSaved} />}
       </section>
+      <ConnectionsCard api={api} />
     </article>
   );
 }
