@@ -148,3 +148,5 @@ export function findExecutable(name: string, extraDirs: string[] = []): string |
   }
   return undefined;
 }
+
+export { createSecretStore, type SecretStore } from "./secrets.js";

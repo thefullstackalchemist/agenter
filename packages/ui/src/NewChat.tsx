@@ -8,7 +8,7 @@ import { useAgents } from "./agents";
 /** Start a brand-new conversation in a project folder. */
 export function NewChat({ api, projects, project }: { api: Api; projects: Project[]; project: string | null }) {
   const [cwd, setCwd] = useState(project ?? projects[0]?.project_dir ?? "");
-  const [custom, setCustom] = useState(false);
+  const [custom, setCustom] = useState(!!project && !projects.some((p) => p.project_dir === project));
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState<string | null>(null);
   const chatAgents = useAgents().list.filter((a) => a.capabilities.chat);

@@ -101,10 +101,32 @@ export interface CommandCatalog {
   defaults: string[];
 }
 
+/**
+ * A scout run: a fresh, read-only conversation. The adapter must guarantee all of this, not just ask for it:
+ * - only read/search tools for files (no editing, no shell, no web), confined to `cwd`;
+ * - connector (MCP) tools only from `mcpConfigFile`, and of those only `allowedTools`; anything else is denied
+ *   without asking;
+ * - nothing persisted and nothing remembered: no saved session, no memory from earlier conversations, and the
+ *   user's own settings, hooks and MCP servers are not loaded.
+ */
+export interface ScoutRunOptions {
+  cwd: string;
+  prompt: string;
+  /** Appended to the agent's system prompt. */
+  instructions: string;
+  /** JSON file with `{ mcpServers: { scout: … } }`. Private (0600), deleted by the caller when the run ends. */
+  mcpConfigFile?: string;
+  /** Bare tool names on the `scout` server that the run may call. */
+  allowedTools: string[];
+  model?: string;
+}
+
 export interface ChatCapability {
   /** Whether the agent binary is available, with a reason when it isn't. */
   available(): { ok: true; command: string } | { ok: false; reason: string };
   start(opts: ChatStartOptions): ChatRun;
+  /** Start a read-only scout conversation (see ScoutRunOptions). Adapters that can't enforce read-only omit it. */
+  startScout?(opts: ScoutRunOptions): ChatRun;
   commands?: CommandCatalog;
 }
 

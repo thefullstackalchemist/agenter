@@ -25,9 +25,17 @@ export function agentersPaths() {
     hookScript: path.join(home, "hooks", "agenters-hook.cjs"),
     backupsDir: path.join(home, "backups"),
     pidFile: path.join(home, "daemon.pid"),
+    /** Scout definitions (no secrets: those live in the keychain). */
+    scoutsDir: path.join(home, "scouts"),
+    /** Private scratch files for running scouts (connector config), deleted when a run ends. */
+    runDir: path.join(home, "run"),
+    /** Secret store used where there is no OS keychain. */
+    secretsFile: path.join(home, "secrets.json"),
     dataDir,
     dbFile: path.join(dataDir, "agenters.db"),
     logDir,
+    /** Logs of past scout conversations (for the user to read; never fed back to a scout). */
+    scoutLogsDir: path.join(dataDir, "scout-logs"),
   };
 }
 

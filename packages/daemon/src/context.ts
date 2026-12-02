@@ -1,8 +1,10 @@
-import type { AgentAdapter, AgentersConfig, SessionActivity, SessionRow, Store } from "@agenters/core";
+import type { AgentAdapter, AgentersConfig, SecretStore, SessionActivity, SessionRow, Store } from "@agenters/core";
 import type { Approvals } from "./approvals.js";
 import type { ChatManager } from "./chats.js";
 import type { LiveTracker } from "./services/live.js";
 import type { UsageService } from "./services/usage.js";
+import type { ScoutManager } from "./scouts/manager.js";
+import type { ScoutStore } from "./scouts/store.js";
 
 /** A session row plus what the UI needs: live process, chat state and the computed activity. */
 export type DecoratedSession = SessionRow & {
@@ -25,6 +27,10 @@ export interface DaemonContext {
   chats: ChatManager;
   live: LiveTracker;
   usage: UsageService;
+  /** OS keychain (macOS) or a private file: API keys and scout credentials. */
+  secrets: SecretStore;
+  scoutStore: ScoutStore;
+  scouts: ScoutManager;
   /** Sessions whose agent process was started by Agenters (from the hook's `driven` flag or our runs). */
   drivenSessions: Set<string>;
   decorate: (s: SessionRow) => DecoratedSession;

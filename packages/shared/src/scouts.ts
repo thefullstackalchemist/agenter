@@ -1,0 +1,93 @@
+/**
+ * Scouts: named, read-only specialists (a MongoDB scout, a Datadog scout, ...). Each conversation starts
+ * fresh: the scout sees the project's files and its service, never earlier conversations.
+ * These types are shared by the daemon and the UI.
+ */
+
+/** One input a scout kit asks for in its setup form. Secret fields go to the OS keychain, never to disk. */
+export interface KitField {
+  key: string;
+  label: string;
+  secret?: boolean;
+  required?: boolean;
+  placeholder?: string;
+  help?: string;
+  /** Multi-line input (e.g. KEY=value lines). */
+  multiline?: boolean;
+  /** Render as a select. */
+  options?: { value: string; label: string }[];
+  default?: string;
+  /** Only relevant when another field has this value. */
+  showIf?: { key: string; value: string };
+}
+
+/** A preset to build a scout from. */
+export interface ScoutKitInfo {
+  id: string;
+  name: string;
+  description: string;
+  /** Short mark shown in lists (one or two letters). */
+  letter: string;
+  color: string;
+  fields: KitField[];
+  /** Default instructions, editable per scout. */
+  instructions: string;
+  /** Shown in the setup form: how to make the credentials read-only on the service itself. */
+  safetyNote?: string;
+}
+
+/** How Agenters judges a connector tool. Only "read" and "unknown" tools can be allowed; "write" never. */
+export type ToolSafety = "read" | "write" | "unknown";
+
+export interface ScoutTool {
+  name: string;
+  description?: string;
+  safety: ToolSafety;
+  /** Why it was classified this way, e.g. "marked read-only by the server" or "name starts with delete". */
+  reason: string;
+}
+
+export interface ScoutInfo {
+  id: string;
+  name: string;
+  kit: string;
+  /** Project folder the scout can read. */
+  project: string;
+  /** Agent that runs the scout (an adapter with read-only runs). */
+  agent: string;
+  instructions: string;
+  /** Non-secret field values. */
+  values: Record<string, string>;
+  /** Which secret fields have a value stored (values are never sent to the UI). */
+  secrets: Record<string, boolean>;
+  /** Connector tools the scout may use (bare tool names; only read / unknown tools). */
+  allowedTools: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ScoutConversationSummary {
+  id: string;
+  scoutId: string;
+  title: string;
+  startedAt: string;
+  endedAt?: string;
+  turns: number;
+  /** True while the conversation's process is running. */
+  active: boolean;
+}
+
+/** The harness model provider. The API key lives in the OS keychain; only whether one is set is exposed. */
+export type ProviderKind = "openrouter" | "ollama";
+
+export interface ProviderSettings {
+  kind: ProviderKind;
+  baseUrl: string;
+  model: string;
+  hasKey: boolean;
+}
+
+export const PROVIDER_DEFAULTS: Record<ProviderKind, { baseUrl: string; label: string; needsKey: boolean; local: boolean }> = {
+  openrouter: { baseUrl: "https://openrouter.ai/api/v1", label: "OpenRouter", needsKey: true, local: false },
+  ollama: { baseUrl: "http://127.0.0.1:11434/v1", label: "Ollama", needsKey: false, local: true },
+};
