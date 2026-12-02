@@ -1,0 +1,31 @@
+{
+  "name": "@agenters/desktop",
+  "productName": "Agenters",
+  "version": "0.1.0",
+  "description": "Menu-bar app for the Agenters local control plane",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.mjs",
+  "author": "Agenters contributors",
+  "scripts": {
+    "build": "node scripts/bundle.mjs",
+    "icons": "electron scripts/render-icons.cjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "pnpm run build && electron .",
+    "dist": "pnpm run build && node scripts/dist.mjs --mac dmg --arm64 && node scripts/dist.mjs --mac dmg --x64",
+    "dist:dir": "pnpm run build && node scripts/dist.mjs --mac --dir"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.4.1"
+  },
+  "devDependencies": {
+    "@agenters/core": "workspace:*",
+    "@agenters/daemon": "workspace:*",
+    "@agenters/shared": "workspace:*",
+    "electron": "33.2.1",
+    "electron-builder": "25.1.8",
+    "esbuild": "^0.24.0",
+    "@agenters/adapter-claude-code": "workspace:*"
+  }
+}

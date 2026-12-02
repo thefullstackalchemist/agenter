@@ -1,0 +1,90 @@
+import { useEffect, useState } from "react";
+import type { Api, Project } from "./api";
+import { Composer } from "./chat/Composer";
+import { shortPath } from "./format";
+import { go } from "./App";
+import { useAgents } from "./agents";
+
+/** Start a brand-new conversation in a project folder. */
+export function NewChat({ api, projects, project }: { api: Api; projects: Project[]; project: string | null }) {
+  const [cwd, setCwd] = useState(project ?? projects[0]?.project_dir ?? "");
+  const [custom, setCustom] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [starting, setStarting] = useState<string | null>(null);
+  const chatAgents = useAgents().list.filter((a) => a.capabilities.chat);
+  const [agentId, setAgentId] = useState<string | undefined>();
+  const agent = chatAgents.find((a) => a.id === agentId) ?? chatAgents[0];
+  const name = agent?.displayName ?? "The agent";
+
+  useEffect(() => {
+    if (!starting) return;
+    // Wait for the daemon to report the new session id, then open it.
+    return api.subscribe((type, data) => {
+      const d = data as { runKey?: string; sessionId?: string; event?: { type: string; text?: string } };
+      if (type !== "chat" || d.runKey !== starting) return;
+      if (d.sessionId) go.session(d.sessionId);
+      else if (d.event?.type === "exit") setError(`${name} exited before the chat started. Check that it works and you're logged in, in a terminal.`);
+      else if (d.event?.type === "stderr" && d.event.text) setError(d.event.text);
+    });
+  }, [api, starting, name]);
+
+  return (
+    <article className="detail new-chat">
+      <button className="back" onClick={go.home}>
+        ← Sessions
+      </button>
+      <h1>New chat</h1>
+      <label className="field">
+        <span>Folder</span>
+        {custom ? (
+          <input className="mono" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="/Users/you/code/project" autoFocus />
+        ) : (
+          <select value={cwd} onChange={(e) => (e.target.value === "__custom" ? (setCustom(true), setCwd("")) : setCwd(e.target.value))}>
+            {projects.map((p) => (
+              <option key={p.project_dir} value={p.project_dir}>
+                {p.name}: {shortPath(p.project_dir)}
+              </option>
+            ))}
+            <option value="__custom">Another folder…</option>
+          </select>
+        )}
+      </label>
+      {chatAgents.length > 1 && (
+        <label className="field">
+          <span>Agent</span>
+          <select value={agent?.id} onChange={(e) => setAgentId(e.target.value)}>
+            {chatAgents.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.displayName}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <p className="note">{name} runs in this folder with your usual login, settings and MCP servers. Permission prompts appear here as Approve / Deny.</p>
+      {starting && !error && <div className="working">Starting {name}…</div>}
+      {error && <div className="chat-error">{error}</div>}
+      <div className="new-chat-composer">
+        <Composer draftKey="new-chat"
+          busy={!!starting && !error}
+          autoFocus
+          placeholder={`What should ${name} do?`}
+          onSend={async (text, images) => {
+            setError(null);
+            if (!cwd.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(cwd)) {
+              setError("Pick a folder (an absolute path).");
+              throw new Error("no folder");
+            }
+            try {
+              const r = await api.chat({ cwd, agent: agent?.id, text, images: images.map((i) => ({ mediaType: i.mediaType, data: i.data })) });
+              setStarting(r.runKey);
+            } catch (e) {
+              setError((e as Error).message);
+              throw e;
+            }
+          }}
+        />
+      </div>
+    </article>
+  );
+}

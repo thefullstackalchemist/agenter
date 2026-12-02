@@ -1,0 +1,267 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { Api, takeToken, type Project, type Session } from "./api";
+import { SessionList } from "./SessionList";
+import { SessionView } from "./SessionView";
+import { SearchView } from "./SearchView";
+import { ThemeSwitch } from "./ThemeSwitch";
+import { ProjectsBar } from "./ProjectsBar";
+import { NewChat } from "./NewChat";
+import { UsageMeter } from "./UsageMeter";
+import { HubLogo as Logo } from "./components/HubLogo";
+import { AgentsProvider } from "./agents";
+
+type Route = { name: "list" } | { name: "session"; id: string } | { name: "search"; q: string } | { name: "new" };
+
+function parseRoute(): Route {
+  const h = location.hash.replace(/^#/, "");
+  const s = /^\/s\/(.+)$/.exec(h);
+  if (s) return { name: "session", id: decodeURIComponent(s[1]!) };
+  const q = /^\/search\/(.*)$/.exec(h);
+  if (q) return { name: "search", q: decodeURIComponent(q[1]!) };
+  if (h === "/new") return { name: "new" };
+  return { name: "list" };
+}
+
+export const go = {
+  session: (id: string) => (location.hash = `/s/${encodeURIComponent(id)}`),
+  search: (q: string) => (location.hash = q ? `/search/${encodeURIComponent(q)}` : "/"),
+  home: () => (location.hash = "/"),
+};
+
+const PROJECT_KEY = "agenters.projects";
+function loadProjects(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(PROJECT_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+const LIST_MIN = 260;
+const LIST_MAX = 720;
+const clampList = (w: number) => Math.round(Math.min(LIST_MAX, Math.max(LIST_MIN, w)));
+function loadListWidth(): number {
+  try {
+    const v = Number(localStorage.getItem("agenters.listWidth"));
+    return v ? clampList(v) : 380;
+  } catch {
+    return 380;
+  }
+}
+
+/** Drag handle between the chat list and the detail pane. Double-click resets; arrow keys nudge. */
+function Resizer({ width, onChange }: { width: number; onChange: (w: number) => void }) {
+  const save = (w: number) => {
+    try {
+      localStorage.setItem("agenters.listWidth", String(w));
+    } catch {
+      /* private mode */
+    }
+  };
+  const set = (w: number) => {
+    const c = clampList(w);
+    onChange(c);
+    save(c);
+  };
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const start = width;
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    document.body.classList.add("resizing");
+    let last = start;
+    const move = (ev: PointerEvent) => {
+      last = clampList(start + ev.clientX - startX);
+      onChange(last);
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      document.body.classList.remove("resizing");
+      save(last);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  };
+  return (
+    <div
+      className="resizer"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize chat list"
+      aria-valuenow={width}
+      aria-valuemin={LIST_MIN}
+      aria-valuemax={LIST_MAX}
+      tabIndex={0}
+      title="Drag to resize · double-click to reset"
+      onPointerDown={onPointerDown}
+      onDoubleClick={() => set(380)}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowLeft") set(width - 20);
+        if (e.key === "ArrowRight") set(width + 20);
+      }}
+    />
+  );
+}
+
+export function App() {
+  const [token] = useState(takeToken);
+  const api = useMemo(() => (token ? new Api(token) : null), [token]);
+  const [route, setRoute] = useState<Route>(parseRoute);
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [selectedProjects, setSelectedProjects] = useState<string[]>(loadProjects);
+  const [error, setError] = useState<string | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [hooksMissing, setHooksMissing] = useState<string[]>([]);
+  const [tick, setTick] = useState(0);
+  const [listWidth, setListWidth] = useState(loadListWidth);
+  const [query, setQuery] = useState(route.name === "search" ? route.q : "");
+  const refreshTimer = useRef<number>();
+
+  useEffect(() => {
+    const on = () => setRoute(parseRoute());
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
+
+  const loadAll = useCallback(() => {
+    if (!api) return;
+    api.sessions({ projects: selectedProjects }).then(
+      (s) => (setSessions(s), setError(null)),
+      (e: Error) => setError(e.message),
+    );
+    api.projects().then(setProjects, () => {});
+  }, [api, selectedProjects]);
+  useEffect(loadAll, [loadAll]);
+
+  useEffect(() => {
+    api?.agents().then((a) => setHooksMissing(a.filter((x) => x.hooksInstalled === false).map((x) => x.displayName)), () => {});
+  }, [api]);
+
+  useEffect(() => {
+    if (!api) return;
+    const stop = api.stream((type, data) => {
+      api.dispatch(type, data);
+      if (type === "chat" && (data as { event?: { type?: string } }).event?.type === "delta") return; // too chatty to refresh lists
+      if (!["event", "session", "sessions", "chat", "live"].includes(type)) return;
+      window.clearTimeout(refreshTimer.current);
+      refreshTimer.current = window.setTimeout(() => {
+        loadAll();
+        setTick((t) => t + 1);
+      }, 400);
+    }, setConnected);
+    return stop; // terminal sessions starting or stopping arrive as "live" events
+  }, [api, loadAll]);
+
+  const [, setNow] = useState(0);
+  useEffect(() => {
+    const t = window.setInterval(() => setNow((n) => n + 1), 30_000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  // Project pills ask to filter the list to their project.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const dir = (e as CustomEvent<string>).detail;
+      if (dir) chooseProjectsRef.current([dir]);
+    };
+    window.addEventListener("agenters:project", on);
+    return () => window.removeEventListener("agenters:project", on);
+  }, []);
+  const chooseProjectsRef = useRef<(n: string[]) => void>(() => {});
+  const chooseProjects = (next: string[]) => {
+    setSelectedProjects(next);
+    try {
+      localStorage.setItem(PROJECT_KEY, JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
+  };
+  chooseProjectsRef.current = chooseProjects;
+
+
+  if (!api) {
+    return (
+      <div className="gate">
+        <div className="gate-theme">
+          <ThemeSwitch />
+        </div>
+        <Logo />
+        <h1>Open Agenters from your terminal</h1>
+        <p>
+          The UI needs your local access token. Run <code>agenters open</code>, or open the link printed by <code>agenters url</code>.
+        </p>
+      </div>
+    );
+  }
+
+  const selectedId = route.name === "session" ? route.id : undefined;
+
+  return (
+    <AgentsProvider api={api}>
+    <div className={`app ${route.name !== "list" ? "has-detail" : ""}`}>
+      <header className="topbar">
+        <a className="brand" href="#/" onClick={() => setQuery("")}>
+          <Logo />
+          <span>Agenters</span>
+        </a>
+        <form
+          className="search"
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            go.search(query.trim());
+          }}
+        >
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" strokeWidth="2" />
+            <path d="M13 13l4.5 4.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats, commands, files…" aria-label="Search across sessions" />
+        </form>
+        {api && <UsageMeter api={api} />}
+        <span className={`conn ${connected ? "on" : ""}`} title={connected ? "Live: connected to the daemon" : "Not connected to the daemon"}>
+          <i />
+          {connected ? "Live" : "Offline"}
+        </span>
+        <ThemeSwitch />
+      </header>
+      <ProjectsBar projects={projects} selected={selectedProjects} onChange={chooseProjects} />
+
+      {error && <div className="banner">Could not reach the daemon: {error}</div>}
+      {hooksMissing.length > 0 && (
+        <div className="banner warn">
+          {hooksMissing.join(", ")} hooks aren't installed, so terminal sessions won't be recorded live. Run <code>agenters init</code> or use the menu-bar app's settings.
+        </div>
+      )}
+
+      <main className="panes" style={{ "--list-w": `${listWidth}px` } as CSSProperties}>
+        <section className="pane list-pane">
+          <SessionList sessions={sessions} selectedId={selectedId} showProject={selectedProjects.length !== 1} />
+        </section>
+        <Resizer width={listWidth} onChange={setListWidth} />
+        <section className={`pane detail-pane ${route.name === "session" ? "flush" : ""}`}>
+          {route.name === "session" && <SessionView key={route.id} api={api} id={route.id} tick={tick} onChanged={loadAll} />}
+          {route.name === "search" && <SearchView api={api} q={route.q} tick={tick} />}
+          {route.name === "new" && <NewChat api={api} projects={projects} project={selectedProjects[0] ?? null} />}
+          {route.name === "list" && (
+            <div className="empty-detail">
+              <div>
+                <p>Pick a chat, or start a new one.</p>
+                <button className="primary" onClick={() => (location.hash = "/new")}>
+                  + New chat
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      </main>
+    </div>
+    </AgentsProvider>
+  );
+}

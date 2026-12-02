@@ -1,0 +1,42 @@
+# Dependencies and build output
+node_modules/
+dist/
+release/
+coverage/
+*.tsbuildinfo
+
+# Installers and archives (published as release assets, never committed)
+*.dmg
+*.pkg
+*.zip
+*.exe
+*.msi
+*.AppImage
+*.blockmap
+
+# Secrets: env files, code-signing certificates and keys, notarization API keys
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.cer
+*.pem
+*.key
+*.p8
+*.mobileprovision
+*.provisionprofile
+
+# Local Agenters data (config with the local token, SQLite database, logs)
+.agenters/
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+*.log
+
+# Editor and OS clutter, local agent settings
+.DS_Store
+.vscode/
+.idea/
+.claude/settings.local.json

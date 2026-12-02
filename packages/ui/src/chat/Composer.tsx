@@ -1,0 +1,210 @@
+import { useEffect, useRef, useState } from "react";
+import { isImageFile, toAttachment, type ImageAttachment } from "../images";
+import { SlashList, filterSlash, type SlashItem } from "./SlashMenu";
+
+// Unsent text per chat, so switching chats or tabs doesn't lose a half-written prompt. Kept in memory
+// and in localStorage (text only; attached images are kept in memory until the app reloads).
+const drafts = new Map<string, { text: string; images: ImageAttachment[] }>();
+const DRAFT_PREFIX = "agenters.draft.";
+function loadDraft(key: string | undefined): { text: string; images: ImageAttachment[] } {
+  if (!key) return { text: "", images: [] };
+  const mem = drafts.get(key);
+  if (mem) return mem;
+  try {
+    return { text: localStorage.getItem(DRAFT_PREFIX + key) ?? "", images: [] };
+  } catch {
+    return { text: "", images: [] };
+  }
+}
+function saveDraft(key: string | undefined, text: string, images: ImageAttachment[]) {
+  if (!key) return;
+  if (text || images.length) drafts.set(key, { text, images });
+  else drafts.delete(key);
+  try {
+    if (text) localStorage.setItem(DRAFT_PREFIX + key, text);
+    else localStorage.removeItem(DRAFT_PREFIX + key);
+  } catch {
+    /* storage blocked */
+  }
+}
+
+export function Composer({
+  busy,
+  onSend,
+  onStop,
+  placeholder,
+  autoFocus,
+  slash,
+  prefill,
+  draftKey,
+}: {
+  busy: boolean;
+  onSend: (t: string, images: ImageAttachment[]) => Promise<void>;
+  onStop?: () => void;
+  placeholder: string;
+  autoFocus?: boolean;
+  slash?: SlashItem[];
+  prefill?: { text: string; n: number };
+  /** Remember unsent text under this key (e.g. the session id). */
+  draftKey?: string;
+}) {
+  const [text, setText] = useState(() => loadDraft(draftKey).text);
+  const [slashActive, setSlashActive] = useState(0);
+  const [slashClosed, setSlashClosed] = useState(false);
+  // "/" at the start of an empty message opens the command list; it filters as you type the name.
+  const slashQuery = slash && !slashClosed && /^\/[^\s]*$/.test(text) ? text.slice(1) : null;
+  const slashMatches = slashQuery !== null && slash ? filterSlash(slash, slashQuery) : [];
+  useEffect(() => setSlashActive(0), [slashQuery]);
+  useEffect(() => {
+    if (!prefill) return;
+    setText(prefill.text);
+    setSlashClosed(true);
+    ref.current?.focus();
+  }, [prefill]);
+  const pickSlash = (it: SlashItem) => {
+    setText(`/${it.name} `);
+    setSlashClosed(true);
+    ref.current?.focus();
+  };
+  const [images, setImages] = useState<ImageAttachment[]>(() => loadDraft(draftKey).images);
+  useEffect(() => saveDraft(draftKey, text, images), [draftKey, text, images]);
+  const [dragging, setDragging] = useState(false);
+  const [imgError, setImgError] = useState<string | null>(null);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const addFiles = async (files: File[]) => {
+    const imgs = files.filter(isImageFile);
+    setImgError(files.length && !imgs.length ? "Only images can be attached." : null);
+    for (const f of imgs) {
+      try {
+        const a = await toAttachment(f);
+        setImages((list) => (list.length >= 8 ? (setImgError("Up to 8 images per message."), list) : [...list, a]));
+      } catch (e) {
+        setImgError((e as Error).message);
+      }
+    }
+    ref.current?.focus();
+  };
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
+  }, [text]);
+  const submit = async () => {
+    const t = text.trim();
+    if (!t && !images.length) return;
+    const imgs = images;
+    setText("");
+    setImages([]);
+    setImgError(null);
+    try {
+      await onSend(t, imgs);
+    } catch {
+      setText(t); // keep what they typed
+      setImages(imgs);
+    }
+  };
+  return (
+    <form
+      className={`composer ${dragging ? "dragging" : ""}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+      onDragOver={(e) => {
+        if (![...e.dataTransfer.types].includes("Files")) return;
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragging(false);
+        void addFiles([...e.dataTransfer.files]);
+      }}
+    >
+      {slashQuery !== null && (
+        <div className="slash-pop composer-slash">
+          <SlashList items={slashMatches} active={slashActive} onPick={pickSlash} onHover={setSlashActive} />
+        </div>
+      )}
+      {(images.length > 0 || imgError) && (
+        <div className="attachments">
+          {images.map((img) => (
+            <div key={img.id} className="thumb" title={img.name}>
+              <img src={img.preview} alt={img.name} />
+              <button type="button" aria-label={`Remove ${img.name}`} onClick={() => setImages((l) => l.filter((x) => x.id !== img.id))}>
+                ×
+              </button>
+            </div>
+          ))}
+          {imgError && <span className="attach-error">{imgError}</span>}
+        </div>
+      )}
+      <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(e) => (void addFiles([...(e.target.files ?? [])]), (e.target.value = ""))} />
+      <button type="button" className="attach" onClick={() => picker.current?.click()} title="Attach images (or drop / paste them)">
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M14.5 9.5l-5.3 5.3a3.2 3.2 0 01-4.5-4.5l5.8-5.8a2.1 2.1 0 013 3l-5.6 5.6a1 1 0 01-1.5-1.5l5-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      <textarea
+        ref={ref}
+        autoFocus={autoFocus}
+        rows={1}
+        value={text}
+        placeholder={placeholder}
+        onChange={(e) => {
+          setText(e.target.value);
+          if (!e.target.value.startsWith("/")) setSlashClosed(false);
+        }}
+        onPaste={(e) => {
+          const files = [...e.clipboardData.files].filter(isImageFile);
+          if (files.length) {
+            e.preventDefault();
+            void addFiles(files);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (slashQuery !== null && slashMatches.length) {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              const d = e.key === "ArrowDown" ? 1 : -1;
+              setSlashActive((n) => (n + d + slashMatches.length) % slashMatches.length);
+              return;
+            }
+            if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && slashMatches[slashActive] && `/${slashMatches[slashActive].name}` !== text)) {
+              e.preventDefault();
+              pickSlash(slashMatches[slashActive]);
+              return;
+            }
+            if (e.key === "Escape") {
+              e.preventDefault();
+              setSlashClosed(true);
+              return;
+            }
+          }
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            void submit();
+          }
+        }}
+        aria-label="Message"
+      />
+      {busy && onStop ? (
+        <button type="button" className="stop" onClick={onStop} title="Stop the current turn">
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <rect x="5" y="5" width="10" height="10" rx="2" fill="currentColor" />
+          </svg>
+        </button>
+      ) : null}
+      <button type="submit" className="send" disabled={!text.trim() && !images.length} title="Send (Enter)">
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M10 16V4M5 9l5-5 5 5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+    </form>
+  );
+}

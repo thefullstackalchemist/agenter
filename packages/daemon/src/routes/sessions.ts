@@ -1,0 +1,111 @@
+import fs from "node:fs";
+import { isActive, type ContextFile, type SessionRow } from "@agenters/core";
+import type { DaemonContext } from "../context.js";
+import { HttpError, jsonBody } from "../http.js";
+import type { Router } from "../router.js";
+
+const MAX_PREVIEW = 512 * 1024;
+
+export function sessionRoutes(r: Router, ctx: DaemonContext) {
+  const { store, adapters } = ctx;
+  const sessionOr404 = (id: string): SessionRow => {
+    const s = store.getSession(id);
+    if (!s) throw new HttpError(404, "no such session");
+    return s;
+  };
+  const contextFor = (s: SessionRow): { memories: ContextFile[]; tempFiles: ContextFile[] } => {
+    const adapter = adapters.get(s.agent);
+    const root = s.parent_session_id ? (store.getSession(s.parent_session_id) ?? s) : s;
+    const cwd = root.cwd ?? undefined;
+    return {
+      memories: cwd && adapter?.context ? adapter.context.memories({ cwd, externalSessionId: root.external_id }) : [],
+      tempFiles: adapter?.context?.tempFiles?.({ externalSessionId: root.external_id, scratchpadDir: root.scratchpad_dir ?? undefined }) ?? [],
+    };
+  };
+
+  // ?active=1 returns only sessions with an agent running right now (working, waiting or in a terminal).
+  r.get("/api/sessions", ({ url }) => {
+    const p = url.searchParams;
+    const active = p.get("active") === "1";
+    let sessions = store
+      .listSessions({ q: p.get("q") ?? undefined, status: (p.get("status") ?? undefined) as never, projectDir: p.getAll("project"), limit: Number(p.get("limit")) || 500 })
+      .map(ctx.decorate);
+    if (active) sessions = sessions.filter((s) => isActive(s.activity));
+    return { sessions };
+  });
+
+  r.get("/api/sessions/:id", ({ params }) => {
+    const s = sessionOr404(params.id!);
+    return {
+      session: ctx.decorate(s),
+      parent: s.parent_session_id ? store.getSession(s.parent_session_id) : null,
+      forkedFrom: s.forked_from ? store.getSession(s.forked_from) : null,
+      children: store.listChildren(s.id),
+      access: store.listAccess(s.id),
+      driven: ctx.drivenSessions.has(s.id),
+    };
+  });
+
+  r.get("/api/sessions/:id/events", ({ params, url }) => {
+    const s = sessionOr404(params.id!);
+    return { events: store.listEvents(s.id, { includeSubagents: url.searchParams.get("includeSubagents") === "1", limit: Number(url.searchParams.get("limit")) || undefined }) };
+  });
+
+  r.get("/api/sessions/:id/transcript", ({ params }) => {
+    const s = sessionOr404(params.id!);
+    const adapter = adapters.get(s.agent);
+    if (!adapter?.history || s.kind !== "session") return { messages: null };
+    return { messages: adapter.history.readTranscript(s.external_id) ?? null };
+  });
+
+  r.get("/api/sessions/:id/context", ({ params }) => {
+    const s = sessionOr404(params.id!);
+    const rootId = s.parent_session_id ?? s.id;
+    let access: unknown[] = store.listAccess(rootId);
+    // Imported (pre-Agenters) sessions have no recorded access: read it from the agent's config now.
+    const adapter = adapters.get(s.agent);
+    if (!access.length && s.cwd && adapter?.access) {
+      try {
+        access = adapter.access.collect({ cwd: s.cwd }).map((e) => ({ session_id: rootId, ...e, detail: e.detail ?? null, first_seen: "", source: `${e.source} (current)` }));
+      } catch {
+        /* best effort */
+      }
+    }
+    return { ...contextFor(s), access };
+  });
+
+  r.get("/api/sessions/:id/context/file", ({ params, url }) => {
+    const s = sessionOr404(params.id!);
+    const want = url.searchParams.get("path") ?? "";
+    const c = contextFor(s);
+    const f = [...c.memories, ...c.tempFiles].find((x) => x.path === want);
+    if (!f) throw new HttpError(404, "file is not part of this session's context");
+    if (f.size > MAX_PREVIEW) return { file: f, content: null, reason: "too large to preview" };
+    const buf = fs.readFileSync(f.path);
+    const binary = buf.subarray(0, 8000).includes(0);
+    return { file: f, content: binary ? null : buf.toString("utf8"), reason: binary ? "binary file" : undefined };
+  });
+
+  r.patch("/api/sessions/:id", async ({ params, req }) => {
+    const s = sessionOr404(params.id!);
+    const body = await jsonBody<{ name?: unknown }>(req);
+    if (typeof body.name !== "string" || !body.name.trim()) throw new HttpError(400, "name required");
+    const ev = store.renameSession(s.id, body.name);
+    const session = store.getSession(s.id);
+    ctx.broadcast("event", { event: ev, session });
+    return { session, event: ev };
+  });
+
+  // "Continue here": stop the terminal copy so Agenters can resume without two writers.
+  r.post("/api/sessions/:id/takeover", async ({ params }) => {
+    const s = sessionOr404(params.id!);
+    const live = ctx.live.forSession(s);
+    if (!live) return { ok: true, stopped: false };
+    const adapter = adapters.get(s.agent);
+    if (!adapter?.live) throw new HttpError(400, "agent cannot stop live sessions");
+    const stopped = await adapter.live.stop(live.pid);
+    ctx.live.invalidate();
+    if (!stopped) throw new HttpError(409, `the ${adapter.displayName} process (pid ${live.pid}) did not exit`);
+    return { ok: true, stopped: true, pid: live.pid };
+  });
+}

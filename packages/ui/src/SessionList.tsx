@@ -1,0 +1,76 @@
+import { useState } from "react";
+import { ACTIVITY_LABEL, type SessionActivity } from "@agenters/shared";
+import type { Session } from "./api";
+import { timeAgo } from "./format";
+import { go } from "./App";
+import { AgentMark, useAgents } from "./agents";
+import { ProjectPill } from "./ProjectPill";
+
+const FILTERS = ["all", "working", "waiting", "terminal", "idle", "ended"] as const;
+type Filter = (typeof FILTERS)[number];
+const FILTER_LABEL: Record<Filter, string> = { all: "All", working: "Working", waiting: "Needs you", terminal: "In terminal", idle: "Idle", ended: "Ended" };
+/** Stale sessions (no news for a while, never ended) are listed under Idle. */
+const matches = (f: Filter, a: SessionActivity) => f === "all" || f === a || (f === "idle" && a === "stale");
+
+export function SessionList({ sessions, selectedId, showProject }: { sessions: Session[]; selectedId?: string; showProject: boolean }) {
+  const [filter, setFilter] = useState<Filter>("all");
+  const agents = useAgents();
+  const shown = sessions.filter((s) => matches(filter, s.activity));
+
+  return (
+    <>
+      <div className="list-head">
+        <div className="list-title">
+          <h2>Chats</h2>
+          <label className="status-select">
+            <span className="sr-only">Show</span>
+            <select value={filter} onChange={(e) => setFilter(e.target.value as Filter)} aria-label="Filter chats by status">
+              {FILTERS.map((f) => (
+                <option key={f} value={f}>
+                  {FILTER_LABEL[f]} ({sessions.filter((s) => matches(f, s.activity)).length})
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className="primary new-btn" onClick={() => (location.hash = "/new")}>
+            + New chat
+          </button>
+        </div>
+      </div>
+      {shown.length === 0 ? (
+        <div className="empty">
+          {sessions.length === 0 ? (
+            <p>
+              <strong>No chats here yet.</strong> Start one with <em>New chat</em>, or keep using your agent in a terminal and it shows up here.
+            </p>
+          ) : (
+            <p>No {FILTER_LABEL[filter].toLowerCase()} chats.</p>
+          )}
+        </div>
+      ) : (
+        <ul className="sessions">
+          {shown.map((s) => (
+            <li key={s.id}>
+              <button className={`session-row ${s.id === selectedId ? "selected" : ""}`} onClick={() => go.session(s.id)}>
+                <div className="row-top">
+                  <AgentMark agent={s.agent} activity={s.activity} />
+                  <span className="name">{s.name ?? <em>Untitled chat</em>}</span>
+                  <span className="when" title={s.last_seen}>
+                    {timeAgo(s.last_seen)}
+                  </span>
+                </div>
+                <div className="row-meta">
+                  <span className={`activity-label ${s.activity}`}>{ACTIVITY_LABEL[s.activity]}</span>
+                  {s.origin === "agenters" && <span className="badge mine">Agenters</span>}
+                  <span className="agent">{agents.get(s.agent)?.displayName ?? s.agent}</span>
+                  {s.git_branch && <span className="branch">⎇ {s.git_branch}</span>}
+                  {showProject && <ProjectPill dir={s.project_dir ?? s.cwd} />}
+                </div>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}

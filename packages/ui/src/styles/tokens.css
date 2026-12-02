@@ -1,0 +1,82 @@
+/* Fonts and colour tokens (light, dark, system). */
+/* Nunito (SIL OFL 1.1, see assets/fonts/OFL.txt), bundled locally: Agenters never calls out to a CDN. */
+@font-face {
+  font-family: "Nunito";
+  src: url("../assets/fonts/Nunito-Variable.ttf") format("truetype");
+  font-weight: 200 1000;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Nunito";
+  src: url("../assets/fonts/Nunito-Italic-Variable.ttf") format("truetype");
+  font-weight: 200 1000;
+  font-style: italic;
+  font-display: swap;
+}
+
+:root {
+  --bg: #f6f5f2;
+  --surface: #ffffff;
+  --surface-2: #f0efeb;
+  --border: #e3e1db;
+  --text: #1d1c1a;
+  --muted: #6b6860;
+  --accent: #3b5bdb;
+  --accent-soft: #e7ecfd;
+  --on-accent: #ffffff;
+  --green: #2f9e44;
+  --amber: #d9820b;
+  --red: #d6336c;
+  --blue: #1c7ed6;
+  --violet: #7048e8;
+  --gray: #9a968c;
+  --add-bg: #e6f6ea;
+  --del-bg: #fdecef;
+  --radius: 12px;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+/* Theme: "system" (default) follows the OS; data-theme="light" | "dark" on <html> forces one. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141413;
+    --surface: #1d1d1b;
+    --surface-2: #262624;
+    --border: #33322f;
+    --text: #ecebe7;
+    --muted: #a19e95;
+    --accent: #7c95f5;
+    --accent-soft: #252c47;
+    --on-accent: #10131f;
+    --green: #69db7c;
+    --amber: #ffc078;
+    --red: #f783ac;
+    --blue: #74c0fc;
+    --violet: #b197fc;
+    --gray: #77746c;
+    --add-bg: #17301f;
+    --del-bg: #3a1c27;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #141413;
+  --surface: #1d1d1b;
+  --surface-2: #262624;
+  --border: #33322f;
+  --text: #ecebe7;
+  --muted: #a19e95;
+  --accent: #7c95f5;
+  --accent-soft: #252c47;
+  --on-accent: #10131f;
+  --green: #69db7c;
+  --amber: #ffc078;
+  --red: #f783ac;
+  --blue: #74c0fc;
+  --violet: #b197fc;
+  --gray: #77746c;
+  --add-bg: #17301f;
+  --del-bg: #3a1c27;
+  color-scheme: dark;
+}

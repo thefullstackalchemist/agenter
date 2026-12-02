@@ -1,0 +1,200 @@
+import http from "node:http";
+import { sessionActivity, type AgentAdapter, type AgentersConfig, type SessionRow, type Store } from "@agenters/core";
+import { Approvals } from "./approvals.js";
+import { ChatManager } from "./chats.js";
+import type { DaemonContext, DecoratedSession } from "./context.js";
+import { HttpError, safeEqual, sendJson, serveStatic } from "./http.js";
+import { Router } from "./router.js";
+import { agentRoutes } from "./routes/agents.js";
+import { approvalRoutes } from "./routes/approvals.js";
+import { chatRoutes } from "./routes/chat.js";
+import { ingestRoutes } from "./routes/ingest.js";
+import { miscRoutes } from "./routes/misc.js";
+import { sessionRoutes } from "./routes/sessions.js";
+import { syncHistory } from "./services/history.js";
+import { LiveTracker } from "./services/live.js";
+import { UsageService } from "./services/usage.js";
+
+export { projectDirFor } from "./services/projects.js";
+export type { DecoratedSession } from "./context.js";
+
+/** How long a chat Agenters drives waits for Approve / Deny before the request is denied. */
+const CHAT_PERMISSION_TIMEOUT_SEC = 60 * 60;
+const HISTORY_SYNC_MS = 60_000;
+/** How often to look for agent processes starting or stopping outside Agenters, while a client listens. */
+const LIVE_WATCH_MS = 5_000;
+
+export const VERSION = "0.2.0";
+
+export interface DaemonOptions {
+  store: Store;
+  config: AgentersConfig;
+  adapters: Map<string, AgentAdapter>;
+  /** Directory with the built UI (index.html). Optional. */
+  uiDir?: string;
+  /** Where to persist config changes (approvals toggle). Omit to keep them in memory. */
+  configFile?: string;
+  /** Import sessions from agents' on-disk history (default true). Tests turn it off. */
+  syncHistory?: boolean;
+  /** How often to refresh plan usage while a client is connected (ms). 0 turns polling off (tests). Default 3 min. */
+  usagePollMs?: number;
+  log?: (msg: string) => void;
+}
+
+interface SseClient {
+  res: http.ServerResponse;
+  approver: boolean;
+}
+
+export function createDaemon(opts: DaemonOptions) {
+  const { store, adapters, config } = opts;
+  const log = opts.log ?? ((m: string) => process.stderr.write(`[agenters] ${m}\n`));
+  const clients = new Set<SseClient>();
+  const broadcast = (type: string, data: unknown) => {
+    const frame = `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const c of clients) c.res.write(frame);
+  };
+  const approverCount = () => [...clients].filter((c) => c.approver).length;
+
+  const approvals = new Approvals((kind, a, decision) => {
+    broadcast(`approval.${kind}`, { ...a, decision });
+    if (kind === "resolved" && decision) {
+      const row = store.logEvent(a.sessionId, "approval.decision", `${decision === "allow" ? "Approved" : "Denied"} in Agenters: ${a.summary}`, { approvalId: a.id, decision }, a.tool);
+      if (row) broadcast("event", { event: row, session: store.getSession(a.sessionId) });
+    }
+  });
+  const chats = new ChatManager(adapters, store, broadcast, (subject, signal) => approvals.wait(subject, CHAT_PERMISSION_TIMEOUT_SEC, signal));
+  const live = new LiveTracker(adapters, () => chats.ownedPids(), log);
+  live.watch(LIVE_WATCH_MS, () => clients.size > 0, (list) => broadcast("live", { count: list.length }));
+  const usage = new UsageService(adapters, (u) => broadcast("usage", u), opts.usagePollMs ?? 3 * 60_000, () => clients.size > 0);
+
+  function decorate(s: SessionRow): DecoratedSession {
+    const proc = live.forSession(s);
+    const chat = chats.status(s.id);
+    return {
+      ...s,
+      live: proc ? { pid: proc.pid, kind: proc.kind ?? null } : null,
+      chat,
+      canChat: !!adapters.get(s.agent)?.chat && s.kind === "session",
+      activity: sessionActivity({ status: s.status, lastSeen: s.last_seen, live: !!proc, chatBusy: chat.busy }),
+    };
+  }
+
+  const ctx: DaemonContext = {
+    store,
+    adapters,
+    config,
+    configFile: opts.configFile,
+    log,
+    broadcast,
+    approverCount,
+    approvals,
+    chats,
+    live,
+    usage,
+    drivenSessions: new Set(),
+    decorate,
+    syncHistory: () => {
+      const n = syncHistory(adapters, store, log);
+      if (n) broadcast("sessions", { imported: n });
+      return n;
+    },
+  };
+
+  // ---- history import: once at start, then every minute
+  let historyTimer: NodeJS.Timeout | undefined;
+  if (opts.syncHistory !== false) {
+    const run = (first: boolean) => {
+      try {
+        const n = ctx.syncHistory();
+        if (first && n) log(`imported ${n} sessions from history`);
+      } catch (e) {
+        log(`history sync failed: ${(e as Error).message}`);
+      }
+    };
+    setImmediate(() => run(true));
+    historyTimer = setInterval(() => run(false), HISTORY_SYNC_MS);
+    historyTimer.unref();
+  }
+
+  // ---- routes
+  const router = new Router();
+  router.get("/api/health", () => ({ ok: true, version: VERSION, approvals: config.approvals, approvers: approverCount(), adapters: [...adapters.keys()] }));
+  router.get("/api/stream", ({ req, res, url }) => {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+    res.write(`event: hello\ndata: ${JSON.stringify({ version: VERSION, approvals: config.approvals })}\n\n`);
+    const client: SseClient = { res, approver: url.searchParams.get("approver") === "1" };
+    clients.add(client);
+    const ping = setInterval(() => res.write(": ping\n\n"), 25_000);
+    req.on("close", () => {
+      clearInterval(ping);
+      clients.delete(client);
+      if (client.approver && approverCount() === 0) approvals.releaseAll(); // driven chats keep waiting for the UI
+    });
+    return undefined;
+  });
+  ingestRoutes(router, ctx);
+  agentRoutes(router, ctx);
+  sessionRoutes(router, ctx);
+  chatRoutes(router, ctx);
+  approvalRoutes(router, ctx);
+  miscRoutes(router, ctx);
+
+  async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
+    const port = (server.address() as { port: number } | null)?.port;
+    // DNS-rebinding guard: only accept our own loopback host names.
+    const host = req.headers.host ?? "";
+    if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) throw new HttpError(403, "bad host");
+    const url = new URL(req.url ?? "/", `http://${host}`);
+    if (req.method === "GET" && url.pathname === "/healthz") return sendJson(res, 200, { ok: true, app: "agenters", version: VERSION });
+
+    const isApi = url.pathname.startsWith("/api/") || url.pathname === "/events";
+    if (!isApi) {
+      if (req.method === "GET" && serveStatic(opts.uiDir, res, url.pathname)) return;
+      throw new HttpError(404, "not found");
+    }
+    const auth = req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? url.searchParams.get("token") ?? "";
+    if (!safeEqual(auth, config.token)) throw new HttpError(401, "unauthorized");
+
+    const hit = router.match(req.method ?? "GET", url.pathname);
+    if (!hit) throw new HttpError(404, "not found");
+    const body = await hit.handler({ req, res, url, params: hit.params });
+    if (body !== undefined && !res.headersSent) sendJson(res, 200, body);
+  }
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((err: unknown) => {
+      const status = err instanceof HttpError ? err.status : 500;
+      if (status === 500) log(`error: ${(err as Error)?.stack ?? String(err)}`);
+      if (!res.headersSent) sendJson(res, status, { error: (err as Error)?.message ?? "error", ...(err instanceof HttpError ? err.extra : {}) });
+      else res.end();
+    });
+  });
+
+  return {
+    server,
+    approvals,
+    chats,
+    syncHistory: ctx.syncHistory,
+    listen(port = config.port, host = "127.0.0.1"): Promise<number> {
+      return new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(port, host, () => {
+          server.off("error", reject);
+          resolve((server.address() as { port: number }).port);
+        });
+      });
+    },
+    async close(): Promise<void> {
+      if (historyTimer) clearInterval(historyTimer);
+      usage.close();
+      live.close();
+      chats.closeAll();
+      approvals.releaseAll();
+      for (const c of clients) c.res.end();
+      await new Promise<void>((r) => server.close(() => r()));
+    },
+  };
+}
+
+export type Daemon = ReturnType<typeof createDaemon>;

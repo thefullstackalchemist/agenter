@@ -1,0 +1,156 @@
+import crypto from "node:crypto";
+import type { AgentAdapter, ApprovalDecision, ChatAttachment, ChatRun, ChatStreamEvent, Store } from "@agenters/core";
+import type { ApprovalAnswer, ApprovalSubject } from "./approvals.js";
+
+/** Ask the user (Approve / Deny in the UI, tray or island). Resolves undefined on timeout or abort. */
+export type AskPermission = (subject: ApprovalSubject, signal: AbortSignal) => Promise<ApprovalAnswer | undefined>;
+
+interface Active {
+  runKey: string;
+  agent: string;
+  rowId?: string;
+  run: ChatRun;
+  busy: boolean;
+  lastActivity: number;
+  /** Aborts open permission requests when the run exits. */
+  abort: AbortController;
+  /** "Always allow" answers for the rest of this chat: tool names, or every tool. */
+  allowTools: Set<string>;
+  allowAll: boolean;
+}
+
+const IDLE_CLOSE_MS = 15 * 60 * 1000;
+
+/** Chats Agenters is driving: one agent process per session, kept alive between turns. */
+export class ChatManager {
+  private byKey = new Map<string, Active>();
+  private timer: NodeJS.Timeout;
+
+  constructor(
+    private adapters: Map<string, AgentAdapter>,
+    private store: Store,
+    private broadcast: (type: string, data: unknown) => void,
+    private askPermission?: AskPermission,
+  ) {
+    this.timer = setInterval(() => this.reap(), 60_000);
+    this.timer.unref();
+  }
+
+  /** Pids of agent processes we started (so they aren't shown as "open in a terminal"). */
+  /** Slash commands / skills each agent reported the last time a chat started (Claude Code: the init message). */
+  private commands = new Map<string, { slashCommands: string[]; skills: string[] }>();
+  commandsFor(agent: string): { slashCommands: string[]; skills: string[] } | undefined {
+    return this.commands.get(agent);
+  }
+
+  ownedPids(): Set<number> {
+    return new Set([...this.byKey.values()].map((a) => a.run.pid).filter((p): p is number => !!p));
+  }
+
+  find(rowId: string): Active | undefined {
+    return [...this.byKey.values()].find((a) => a.rowId === rowId);
+  }
+
+  status(rowId: string): { active: boolean; busy: boolean } {
+    const a = this.find(rowId);
+    return { active: !!a, busy: !!a?.busy };
+  }
+
+  /** Send to an existing run, or start one (resuming `resumeExternalId` when given). Returns the run key. */
+  send(opts: { agent: string; text: string; attachments?: ChatAttachment[]; cwd: string; rowId?: string; resumeExternalId?: string }): string {
+    const sent = { type: "user_sent", text: opts.text, images: opts.attachments?.length ?? 0 };
+    const existing = opts.rowId ? this.find(opts.rowId) : undefined;
+    if (existing) {
+      existing.busy = true;
+      existing.lastActivity = Date.now();
+      existing.run.send(opts.text, opts.attachments);
+      this.broadcast("chat", { runKey: existing.runKey, sessionId: existing.rowId, event: sent });
+      return existing.runKey;
+    }
+    const adapter = this.adapters.get(opts.agent);
+    if (!adapter?.chat) throw new Error(`${opts.agent} does not support chat`);
+    const avail = adapter.chat.available();
+    if (!avail.ok) throw new Error(avail.reason);
+    const run = adapter.chat.start({ cwd: opts.cwd, resumeSessionId: opts.resumeExternalId, prompt: opts.text, attachments: opts.attachments });
+    const active: Active = { runKey: crypto.randomUUID(), agent: opts.agent, rowId: opts.rowId, run, busy: true, lastActivity: Date.now(), abort: new AbortController(), allowTools: new Set(), allowAll: false };
+    this.byKey.set(active.runKey, active);
+    this.broadcast("chat", { runKey: active.runKey, sessionId: active.rowId, event: sent });
+    run.on((ev) => this.onEvent(active, ev));
+    return active.runKey;
+  }
+
+  interrupt(rowId: string): boolean {
+    const a = this.find(rowId);
+    if (!a) return false;
+    a.run.interrupt();
+    return true;
+  }
+
+  close(rowId: string): boolean {
+    const a = this.find(rowId);
+    if (!a) return false;
+    a.run.close();
+    return true;
+  }
+
+  closeAll(): void {
+    clearInterval(this.timer);
+    for (const a of this.byKey.values()) a.run.close();
+  }
+
+  private onEvent(a: Active, ev: ChatStreamEvent) {
+    a.lastActivity = Date.now();
+    if (ev.type === "started" && ev.slashCommands) this.commands.set(a.agent, { slashCommands: ev.slashCommands, skills: ev.skills ?? [] });
+    if (ev.type === "started" && !a.rowId) {
+      a.rowId = `${a.agent}:${ev.sessionId}`;
+      const now = new Date().toISOString();
+      // Create the row right away so the UI can open it before the first hook event lands.
+      this.store.upsertHistorySession({ id: a.rowId, agent: a.agent, externalId: ev.sessionId, cwd: ev.cwd, startedAt: now, lastSeen: now, origin: "agenters" });
+      this.broadcast("session", this.store.getSession(a.rowId));
+    }
+    if (ev.type === "permission") void this.onPermission(a, ev);
+    if (ev.type === "turn_end") a.busy = false;
+    if (ev.type === "exit") {
+      a.busy = false;
+      a.abort.abort();
+      this.byKey.delete(a.runKey);
+    }
+    if (a.rowId && (ev.type === "turn_end" || ev.type === "exit")) {
+      const s = this.store.getSession(a.rowId);
+      if (s && s.status !== "ended") this.store.setStatus(a.rowId, ev.type === "exit" ? "ended" : "idle");
+    }
+    this.broadcast("chat", { runKey: a.runKey, sessionId: a.rowId, event: ev });
+  }
+
+  private async onPermission(a: Active, ev: Extract<ChatStreamEvent, { type: "permission" }>) {
+    const answerRun = (decision: ApprovalDecision, message?: string) => a.run.answerPermission?.(ev.requestId, decision, message);
+    if (!this.askPermission || !a.rowId) return answerRun("deny", "Agenters could not ask for permission.");
+    const rowId = a.rowId;
+    if (a.allowAll || a.allowTools.has(ev.tool)) {
+      answerRun("allow");
+      const row = this.store.logEvent(rowId, "approval.decision", `Allowed automatically (${a.allowAll ? "everything" : `always allow ${ev.tool}`}): ${ev.summary}`, { auto: true }, ev.tool);
+      if (row) this.broadcast("event", { event: row, session: this.store.getSession(rowId) });
+      return;
+    }
+    // The PermissionRequest hook (when installed) records the request in the timeline.
+    this.setStatus(rowId, "waiting");
+    const answer = await this.askPermission({ sessionId: rowId, agent: a.agent, tool: ev.tool, summary: ev.summary, canRemember: true }, a.abort.signal);
+    if (a.abort.signal.aborted) return;
+    if (answer?.decision === "allow" && answer.scope === "all") a.allowAll = true;
+    if (answer?.decision === "allow" && answer.scope === "tool") a.allowTools.add(ev.tool);
+    answerRun(answer?.decision ?? "deny", answer ? answer.message : "No answer in Agenters before the request timed out.");
+    this.setStatus(rowId, "running");
+  }
+
+  private setStatus(rowId: string, status: "waiting" | "running") {
+    const s = this.store.getSession(rowId);
+    if (!s || s.status === "ended") return;
+    this.store.setStatus(rowId, status);
+    this.broadcast("session", this.store.getSession(rowId));
+  }
+
+  private reap() {
+    const now = Date.now();
+    for (const a of this.byKey.values()) if (!a.busy && now - a.lastActivity > IDLE_CLOSE_MS) a.run.close();
+  }
+}

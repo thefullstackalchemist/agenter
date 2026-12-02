@@ -1,0 +1,102 @@
+/**
+ * Pure helpers that turn a transcript into what the chat shows. No React here, so they are unit-tested
+ * (packages/ui/test/chat-model.test.ts).
+ */
+import { shortPath } from "@agenters/shared";
+import type { ChatBlock, ChatMessage } from "../api";
+
+export type ToolUse = Extract<ChatBlock, { type: "tool_use" }>;
+export type ToolResult = Extract<ChatBlock, { type: "tool_result" }>;
+
+/** One-line description of a tool call. */
+export function toolSummary(t: ToolUse): string {
+  const i = t.input ?? {};
+  const s = (k: string) => (typeof i[k] === "string" ? (i[k] as string) : "");
+  const file = s("file_path") || s("notebook_path") || s("path");
+  if (t.name === "Bash" || t.name === "PowerShell") return s("description") || s("command");
+  if (file) return shortPath(file);
+  return s("description") || s("pattern") || s("query") || s("url") || s("prompt").slice(0, 120) || "";
+}
+
+/**
+ * Transcript first, then everything that arrived live in arrival order: what you sent (shown right away,
+ * id "local-…") and what the agent streamed back, so tool calls always appear below the message that
+ * caused them. Live items drop out once the saved transcript contains them (same id, or same text).
+ */
+export function mergeMessages(transcript: ChatMessage[], live: ChatMessage[]): ChatMessage[] {
+  const ids = new Set(transcript.map((m) => m.id));
+  const userTexts = new Set(transcript.filter((m) => m.role === "user").flatMap((m) => m.blocks.flatMap((b) => (b.type === "text" ? [b.text.trim()] : []))));
+  const extra = live.filter((m) => {
+    if (ids.has(m.id)) return false;
+    if (!m.id.startsWith("local-")) return true;
+    const text = m.blocks.find((b) => b.type === "text") as { text: string } | undefined;
+    return text ? !userTexts.has(text.text.trim()) : true;
+  });
+  return [...transcript, ...extra].filter((m) => !m.sidechain);
+}
+
+export function resultsById(messages: ChatMessage[]): Map<string, ToolResult> {
+  const map = new Map<string, ToolResult>();
+  for (const m of messages) for (const b of m.blocks) if (b.type === "tool_result") map.set(b.toolUseId, b);
+  return map;
+}
+
+// Consecutive tool calls (and thinking) between two pieces of text become one collapsible "N steps" row,
+// so the conversation reads as messages, not a log.
+export type Item =
+  | { kind: "msg"; m: ChatMessage }
+  | { kind: "text"; key: string; text: string }
+  | { kind: "steps"; key: string; tools: ToolUse[]; thinking: string[] };
+
+export function toItems(messages: ChatMessage[]): Item[] {
+  const out: Item[] = [];
+  let group: Extract<Item, { kind: "steps" }> | null = null;
+  const flush = () => {
+    if (group) out.push(group);
+    group = null;
+  };
+  for (const m of messages) {
+    if (m.role === "user") {
+      // Tool results belong to their tool call and don't interrupt a group.
+      if (!m.blocks.some((b) => b.type === "text" || b.type === "image")) continue;
+      flush();
+      out.push({ kind: "msg", m });
+      continue;
+    }
+    m.blocks.forEach((b, i) => {
+      if (b.type === "text") {
+        if (!b.text.trim()) return;
+        flush();
+        out.push({ kind: "text", key: `${m.id}:${i}`, text: b.text });
+      } else if (b.type === "tool_use" || b.type === "thinking") {
+        group ??= { kind: "steps", key: `${m.id}:${i}`, tools: [], thinking: [] };
+        if (b.type === "tool_use") group.tools.push(b);
+        else if (b.text.trim()) group.thinking.push(b.text);
+      }
+    });
+  }
+  flush();
+  return out;
+}
+
+// Messages the agent's CLI writes for things typed in the terminal: `!` shell commands and `/` commands.
+export type Special = { kind: "shell"; command?: string; stdout?: string; stderr?: string } | { kind: "command"; name: string; args?: string; output?: string };
+
+const tag = (text: string, name: string) => text.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))?.[1];
+// eslint-disable-next-line no-control-regex
+export const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*m|\[[0-9;]*m(?=\S|$)/g, "");
+
+export function parseSpecial(text: string): Special | "hide" | null {
+  const t = text.trim();
+  if (!t.startsWith("<")) return null;
+  if (/^<local-command-caveat>[\s\S]*<\/local-command-caveat>$/.test(t)) return "hide";
+  const command = tag(t, "bash-input");
+  const stdout = tag(t, "bash-stdout");
+  const stderr = tag(t, "bash-stderr");
+  if (command !== undefined || stdout !== undefined || stderr !== undefined) return { kind: "shell", command, stdout: stdout && stripAnsi(stdout), stderr: stderr && stripAnsi(stderr) };
+  const name = tag(t, "command-name");
+  if (name !== undefined) return { kind: "command", name: name.trim(), args: tag(t, "command-args")?.trim() || undefined };
+  const out = tag(t, "local-command-stdout") ?? tag(t, "local-command-stderr");
+  if (out !== undefined) return { kind: "command", name: "", output: stripAnsi(out).trim() };
+  return null;
+}

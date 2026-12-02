@@ -1,0 +1,262 @@
+import type { AgentBrand, SessionActivity, UsageState } from "@agenters/shared";
+export type { AgentBrand, SessionActivity, UsageState };
+
+export type Status = "idle" | "running" | "waiting" | "ended";
+
+export interface Session {
+  id: string;
+  agent: string;
+  external_id: string;
+  kind: "session" | "subagent";
+  name: string | null;
+  cwd: string | null;
+  git_branch: string | null;
+  started_at: string;
+  last_seen: string;
+  status: Status;
+  forked_from: string | null;
+  parent_session_id: string | null;
+  transcript_path: string | null;
+  agent_type: string | null;
+  project_dir: string | null;
+  scratchpad_dir: string | null;
+  origin: "hook" | "history" | "agenters";
+  live?: { pid: number; kind: string | null } | null;
+  chat?: { active: boolean; busy: boolean };
+  canChat?: boolean;
+  /** What the session is doing now, computed by the daemon (same everywhere in Agenters). */
+  activity: SessionActivity;
+  event_count?: number;
+  subagent_count?: number;
+  last_summary?: string | null;
+}
+
+export interface AgentEvent {
+  id: number;
+  session_id: string;
+  ts: string;
+  type: string;
+  tool: string | null;
+  summary: string;
+  payload_json: string;
+}
+
+export interface Access {
+  session_id: string;
+  kind: "dir" | "mcp" | "permission_rule" | "env";
+  value: string;
+  source: string;
+  detail: string | null;
+  first_seen: string;
+}
+
+export type ChatBlock =
+  | { type: "text"; text: string }
+  | { type: "thinking"; text: string }
+  | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
+  | { type: "tool_result"; toolUseId: string; content: string; isError?: boolean }
+  | { type: "image"; mediaType?: string; src?: string };
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant" | "system";
+  ts?: string;
+  blocks: ChatBlock[];
+  sidechain?: boolean;
+  model?: string;
+}
+
+export interface Project {
+  project_dir: string;
+  name: string;
+  sessions: number;
+  last_seen: string;
+  live: number;
+}
+
+export interface ContextFile {
+  path: string;
+  label: string;
+  size: number;
+  modifiedAt: string;
+}
+
+export interface Approval {
+  id: string;
+  sessionId: string;
+  agent: string;
+  tool?: string;
+  summary: string;
+  createdAt: string;
+  expiresAt: string;
+  /** Chats Agenters drives can remember an "allow" for the rest of the chat. */
+  canRemember?: boolean;
+}
+
+export interface AgentInfo {
+  id: string;
+  displayName: string;
+  capabilities: Record<string, boolean>;
+  hooksInstalled: boolean | null;
+  chat: { ok: boolean; command?: string; reason?: string } | null;
+  brand: AgentBrand;
+  /** Slash commands and skills the agent reported the last time a chat started (null until then). */
+  commands: { slashCommands: string[]; skills: string[] } | null;
+  /** Descriptions / hidden / default commands, from the adapter. */
+  commandCatalog: { descriptions: Record<string, string>; hidden: string[]; defaults: string[] } | null;
+}
+
+export class ApiError extends Error {
+  constructor(message: string, public status: number, public body: Record<string, unknown>) {
+    super(message);
+  }
+}
+
+export interface SessionDetail {
+  session: Session;
+  parent: Session | null;
+  forkedFrom: Session | null;
+  children: Session[];
+  access: Access[];
+  driven?: boolean;
+}
+
+const TOKEN_KEY = "agenters.token";
+
+/** The token arrives in the URL fragment (never sent to a server), then moves to sessionStorage. */
+export function takeToken(): string | null {
+  const m = /(?:^#|&)token=([^&]+)/.exec(location.hash);
+  if (m) {
+    const t = decodeURIComponent(m[1]!);
+    try {
+      sessionStorage.setItem(TOKEN_KEY, t);
+    } catch {
+      /* storage blocked */
+    }
+    history.replaceState(null, "", location.pathname + location.search + "#/");
+    return t;
+  }
+  try {
+    return sessionStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export class Api {
+  constructor(private token: string) {}
+
+  private async req<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const r = await fetch(path, { ...init, headers: { ...(init.headers ?? {}), authorization: `Bearer ${this.token}` } });
+    if (!r.ok) {
+      const body = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+      throw new ApiError(String(body.error ?? `HTTP ${r.status}`), r.status, body);
+    }
+    return r.json() as Promise<T>;
+  }
+
+  private listeners = new Set<(type: string, data: unknown) => void>();
+  /** Subscribe to the daemon's live event stream (the App starts the stream once). */
+  subscribe(fn: (type: string, data: unknown) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+  dispatch(type: string, data: unknown) {
+    for (const l of this.listeners) l(type, data);
+  }
+
+  agents() {
+    return this.req<{ agents: AgentInfo[] }>("/api/agents").then((r) => r.agents);
+  }
+  usage(refresh = false) {
+    return this.req<{ usage: UsageState | null }>(`/api/usage${refresh ? "?refresh=1" : ""}`).then((r) => r.usage);
+  }
+  projects() {
+    return this.req<{ projects: Project[] }>("/api/projects").then((r) => r.projects);
+  }
+  transcript(id: string) {
+    return this.req<{ messages: ChatMessage[] | null }>(`/api/sessions/${encodeURIComponent(id)}/transcript`).then((r) => r.messages);
+  }
+  context(id: string) {
+    return this.req<{ memories: ContextFile[]; tempFiles: ContextFile[]; access: Access[] }>(`/api/sessions/${encodeURIComponent(id)}/context`);
+  }
+  contextFile(id: string, path: string) {
+    return this.req<{ file: ContextFile; content: string | null; reason?: string }>(`/api/sessions/${encodeURIComponent(id)}/context/file?path=${encodeURIComponent(path)}`);
+  }
+  chat(body: { sessionId?: string; cwd?: string; agent?: string; text: string; images?: { mediaType: string; data: string }[] }) {
+    return this.req<{ runKey: string; sessionId?: string }>("/api/chat", { method: "POST", body: JSON.stringify(body) });
+  }
+  interrupt(id: string) {
+    return this.req<{ ok: boolean }>(`/api/chat/${encodeURIComponent(id)}/interrupt`, { method: "POST" });
+  }
+  takeover(id: string) {
+    return this.req<{ ok: boolean; stopped: boolean }>(`/api/sessions/${encodeURIComponent(id)}/takeover`, { method: "POST" });
+  }
+  approvals(sessionId?: string) {
+    return this.req<{ approvals: Approval[] }>(`/api/approvals${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""}`).then((r) => r.approvals);
+  }
+  decide(id: string, decision: "allow" | "deny", scope: "once" | "tool" | "all" = "once") {
+    return this.req<{ ok: boolean }>(`/api/approvals/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ decision, scope }) });
+  }
+
+  sessions(params: { status?: string; projects?: string[] } = {}) {
+    const q = new URLSearchParams();
+    if (params.status) q.set("status", params.status);
+    for (const p of params.projects ?? []) q.append("project", p);
+    q.set("limit", "500");
+    return this.req<{ sessions: Session[] }>(`/api/sessions?${q}`).then((r) => r.sessions);
+  }
+  session(id: string) {
+    return this.req<SessionDetail>(`/api/sessions/${encodeURIComponent(id)}`);
+  }
+  events(id: string, includeSubagents: boolean) {
+    return this.req<{ events: AgentEvent[] }>(`/api/sessions/${encodeURIComponent(id)}/events?includeSubagents=${includeSubagents ? 1 : 0}`).then((r) => r.events);
+  }
+  rename(id: string, name: string) {
+    return this.req<{ session: Session }>(`/api/sessions/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) });
+  }
+  search(q: string) {
+    return this.req<{ hits: { session: Session; events: AgentEvent[] }[] }>(`/api/search?q=${encodeURIComponent(q)}`).then((r) => r.hits);
+  }
+
+  /** Server-sent events over fetch, so the token goes in a header rather than the URL. */
+  stream(onEvent: (type: string, data: unknown) => void, onState: (connected: boolean) => void): () => void {
+    let stopped = false;
+    let ctrl: AbortController;
+    const loop = async () => {
+      while (!stopped) {
+        ctrl = new AbortController();
+        try {
+          const r = await fetch("/api/stream", { headers: { authorization: `Bearer ${this.token}` }, signal: ctrl.signal });
+          if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
+          onState(true);
+          const reader = r.body.getReader();
+          const dec = new TextDecoder();
+          let buf = "";
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += dec.decode(value, { stream: true });
+            let i: number;
+            while ((i = buf.indexOf("\n\n")) >= 0) {
+              const frame = buf.slice(0, i);
+              buf = buf.slice(i + 2);
+              const type = /^event: (.+)$/m.exec(frame)?.[1];
+              const data = /^data: (.+)$/m.exec(frame)?.[1];
+              if (type && data) onEvent(type, JSON.parse(data));
+            }
+          }
+        } catch {
+          /* reconnect below */
+        }
+        onState(false);
+        if (!stopped) await new Promise((r) => setTimeout(r, 2000));
+      }
+    };
+    void loop();
+    return () => {
+      stopped = true;
+      ctrl?.abort();
+    };
+  }
+}

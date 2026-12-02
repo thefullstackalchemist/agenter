@@ -1,0 +1,216 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { ApiError, type Api, type Approval, type ChatMessage, type Session } from "../api";
+import { useAgents } from "../agents";
+import { Markdown } from "../markdown";
+import { shortPath } from "../format";
+import type { ImageAttachment } from "../images";
+import { ApprovalCard } from "./ApprovalCard";
+import { Composer } from "./Composer";
+import { Message } from "./Message";
+import { mergeMessages, resultsById, toItems } from "./model";
+import { SlashButton, slashItems } from "./SlashMenu";
+import { Steps } from "./Steps";
+import { Working } from "./Working";
+
+interface Props {
+  api: Api;
+  session: Session;
+  onSessionChange: () => void;
+}
+
+export function ChatView({ api, session, onSessionChange }: Props) {
+  const agents = useAgents();
+  const agent = agents.get(session.agent);
+  const brand = agents.brand(session.agent);
+  const [transcript, setTranscript] = useState<ChatMessage[] | null>(null);
+  const [liveMsgs, setLiveMsgs] = useState<ChatMessage[]>([]);
+  const [streamText, setStreamText] = useState("");
+  const [busy, setBusy] = useState(!!session.chat?.busy);
+  const [approvals, setApprovals] = useState<Approval[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [stderr, setStderr] = useState("");
+  const [confirmTakeover, setConfirmTakeover] = useState(false);
+  const [prefill, setPrefill] = useState<{ text: string; n: number } | undefined>();
+  const bottom = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const slash = useMemo(() => slashItems(agent?.commands, agent?.commandCatalog), [agent]);
+
+  const load = useCallback(() => {
+    api.transcript(session.id).then((m) => setTranscript(m ?? []), (e: Error) => setError(e.message));
+  }, [api, session.id]);
+
+  useEffect(() => {
+    load();
+    api.approvals(session.id).then(setApprovals, () => {});
+  }, [api, session.id, load]);
+
+  useEffect(() => setBusy(!!session.chat?.busy), [session.chat?.busy]);
+
+  // Live updates for this session.
+  useEffect(() => {
+    let refetch: number | undefined;
+    return api.subscribe((type, data) => {
+      const d = data as { sessionId?: string; event?: { type: string; [k: string]: unknown } } & Approval;
+      if (type === "chat" && d.sessionId === session.id && d.event) {
+        const ev = d.event;
+        if (ev.type === "delta") setStreamText((t) => t + String(ev.text ?? ""));
+        else if (ev.type === "message") {
+          const m = ev.message as ChatMessage;
+          setLiveMsgs((list) => (list.some((x) => x.id === m.id) ? list : [...list, m]));
+          if (m.role === "assistant" && m.blocks.some((b) => b.type === "text")) setStreamText("");
+        } else if (ev.type === "user_sent") setBusy(true);
+        else if (ev.type === "turn_end" || ev.type === "exit") {
+          setBusy(false);
+          setStreamText("");
+          if (ev.type === "turn_end" && ev.ok === false && ev.error) setError(String(ev.error));
+          window.clearTimeout(refetch);
+          refetch = window.setTimeout(load, 400); // the transcript is written asynchronously
+          onSessionChange();
+        } else if (ev.type === "stderr") setStderr((s) => (s + String(ev.text ?? "")).slice(-2000));
+      }
+      if (type === "approval.pending" && d.sessionId === session.id) setApprovals((a) => [...a.filter((x) => x.id !== d.id), d]);
+      if ((type === "approval.resolved" || type === "approval.expired") && d.sessionId === session.id) setApprovals((a) => a.filter((x) => x.id !== d.id));
+    });
+  }, [api, session.id, load, onSessionChange]);
+
+  const messages = useMemo(() => mergeMessages(transcript ?? [], liveMsgs), [transcript, liveMsgs]);
+  const results = useMemo(() => resultsById(messages), [messages]);
+  const items = useMemo(() => toItems(messages), [messages]);
+
+  useEffect(() => {
+    if (stick.current) bottom.current?.scrollIntoView({ block: "end" });
+  }, [messages.length, streamText, approvals.length]);
+
+  async function send(text: string, images: ImageAttachment[]) {
+    setError(null);
+    setStderr("");
+    const id = `local-${Date.now()}`;
+    const local: ChatMessage = {
+      id,
+      role: "user",
+      ts: new Date().toISOString(),
+      blocks: [...images.map((i) => ({ type: "image" as const, src: i.preview })), ...(text ? [{ type: "text" as const, text }] : [])],
+    };
+    setLiveMsgs((l) => [...l, local]);
+    setBusy(true);
+    stick.current = true;
+    try {
+      await api.chat({ sessionId: session.id, text, images: images.map((i) => ({ mediaType: i.mediaType, data: i.data })) });
+      onSessionChange();
+    } catch (e) {
+      setBusy(false);
+      setLiveMsgs((l) => l.filter((x) => x.id !== id));
+      if (e instanceof ApiError && e.status === 409) setConfirmTakeover(true);
+      setError((e as Error).message);
+      throw e;
+    }
+  }
+
+  async function takeOver() {
+    setError(null);
+    try {
+      await api.takeover(session.id);
+      setConfirmTakeover(false);
+      onSessionChange();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  const liveInTerminal = !!session.live && !session.chat?.active;
+
+  return (
+    <div className="chat" style={{ "--agent-color": brand.color } as CSSProperties}>
+      {(session.canChat || liveInTerminal) && (
+        <SlashButton
+          items={slash}
+          note={liveInTerminal ? "This chat is open in a terminal. Pick a command to continue it here." : undefined}
+          onPick={(it) => {
+            setPrefill({ text: `/${it.name} `, n: Date.now() });
+            if (liveInTerminal) setConfirmTakeover(true);
+          }}
+        />
+      )}
+      <div
+        className="chat-scroll"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
+      >
+        {transcript === null ? (
+          <div className="empty">Loading conversation…</div>
+        ) : messages.length === 0 ? (
+          <div className="empty">No messages yet.</div>
+        ) : (
+          items.map((it, n) =>
+            it.kind === "msg" ? (
+              <Message key={it.m.id} m={it.m} results={results} />
+            ) : it.kind === "text" ? (
+              <div key={it.key} className="msg assistant">
+                <Markdown text={it.text} />
+              </div>
+            ) : (
+              <Steps key={it.key} tools={it.tools} thinking={it.thinking} results={results} live={busy && n === items.length - 1} />
+            ),
+          )
+        )}
+        {streamText && (
+          <div className="msg assistant">
+            <Markdown text={streamText} />
+            <span className="caret" />
+          </div>
+        )}
+        {busy && !streamText && <Working brand={brand} waiting={approvals.length > 0} />}
+        {approvals.map((a) => (
+          <ApprovalCard key={a.id} a={a} api={api} />
+        ))}
+        {error && <div className="chat-error">{error}</div>}
+        {stderr && !busy && <pre className="chat-stderr">{stderr}</pre>}
+        <div ref={bottom} />
+      </div>
+
+      {liveInTerminal ? (
+        <TerminalBanner pid={session.live!.pid} confirming={confirmTakeover} onConfirm={setConfirmTakeover} onTakeOver={takeOver} />
+      ) : session.canChat ? (
+        <Composer
+          busy={busy}
+          onSend={send}
+          onStop={() => api.interrupt(session.id)}
+          placeholder={`Message ${brand.displayName} in ${shortPath(session.cwd)} · / for commands`}
+          slash={slash}
+          prefill={prefill}
+          draftKey={session.id}
+        />
+      ) : (
+        <div className="terminal-banner muted">This conversation can't be continued from Agenters.</div>
+      )}
+    </div>
+  );
+}
+
+/** "This chat is open in a terminal" with the "Continue here" (take over) flow. */
+function TerminalBanner({ pid, confirming, onConfirm, onTakeOver }: { pid: number; confirming: boolean; onConfirm: (v: boolean) => void; onTakeOver: () => void }) {
+  return (
+    <div className="terminal-banner">
+      <div>
+        <strong>This chat is open in a terminal</strong> (pid {pid}). You're watching it live; to type here, Agenters must close the terminal copy first.
+      </div>
+      {confirming ? (
+        <div className="banner-actions">
+          <span>Close the terminal session and continue here? Anything half-typed there is lost.</span>
+          <button className="primary" onClick={onTakeOver}>
+            Close it &amp; continue here
+          </button>
+          <button className="ghost" onClick={() => onConfirm(false)}>
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <button className="primary" onClick={() => onConfirm(true)}>
+          Continue here
+        </button>
+      )}
+    </div>
+  );
+}

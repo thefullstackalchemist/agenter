@@ -1,0 +1,47 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { encodeProjectDir, listHistorySessions, readClaudeTranscript } from "../src/index.js";
+
+describe("history (transcripts on disk)", () => {
+  it("lists sessions with title/cwd and converts messages, skipping meta and internal lines", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "agenters-hist-"));
+    const dir = path.join(root, encodeProjectDir("/Users/me/app"));
+    fs.mkdirSync(dir);
+    const lines = [
+      { type: "permission-mode", mode: "default" },
+      { type: "user", uuid: "u1", sessionId: "s-1", cwd: "/Users/me/app", gitBranch: "main", timestamp: "2026-12-01T10:00:00Z", message: { role: "user", content: "Fix the login bug" } },
+      { type: "user", uuid: "m1", isMeta: true, sessionId: "s-1", timestamp: "2026-12-01T10:00:00Z", message: { role: "user", content: "caveat" } },
+      { type: "assistant", uuid: "a1", sessionId: "s-1", timestamp: "2026-12-01T10:00:05Z", message: { id: "msg1", model: "claude-opus-5-5", role: "assistant", content: [{ type: "thinking", thinking: "hmm" }, { type: "tool_use", id: "t1", name: "Edit", input: { file_path: "/Users/me/app/a.ts", old_string: "a", new_string: "b" } }] } },
+      { type: "user", uuid: "u2", sessionId: "s-1", timestamp: "2026-12-01T10:00:06Z", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } },
+      { type: "ai-title", aiTitle: "Login bug fix", sessionId: "s-1" },
+    ];
+    fs.writeFileSync(path.join(dir, "s-1.jsonl"), lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+    fs.writeFileSync(path.join(dir, "empty.jsonl"), JSON.stringify({ type: "permission-mode" }) + "\n");
+
+    const sessions = listHistorySessions(root);
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]).toMatchObject({ agent: "claude-code", externalSessionId: "s-1", cwd: "/Users/me/app", title: "Login bug fix", gitBranch: "main", startedAt: "2026-12-01T10:00:00Z", lastActivityAt: "2026-12-01T10:00:06Z" });
+
+    const msgs = readClaudeTranscript("s-1", root)!;
+    expect(msgs.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
+    expect(msgs[1]!.blocks.map((b) => b.type)).toEqual(["thinking", "tool_use"]);
+    expect(msgs[2]!.blocks[0]).toEqual({ type: "tool_result", toolUseId: "t1", content: "ok", isError: false });
+    expect(readClaudeTranscript("../etc/passwd", root)).toBeUndefined();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+});
+
+import { parseUsage } from "../src/usage.js";
+describe("parseUsage", () => {
+  it("reads limit lines and the plan line, keeping the raw text", () => {
+    const u = parseUsage("You are currently using your subscription\n\nCurrent session: 86% used · resets Dec 2 at 7:40pm (Asia/Calcutta)\nCurrent week (all models): 11% used · resets Dec 8 at 9:30pm\n\nLast 24h · 360 requests");
+    expect(u.plan).toBe("You are currently using your subscription");
+    expect(u.limits).toEqual([
+      { label: "Current session", percent: 86, resets: "Dec 2 at 7:40pm (Asia/Calcutta)" },
+      { label: "Current week (all models)", percent: 11, resets: "Dec 8 at 9:30pm" },
+    ]);
+    expect(parseUsage("Something else entirely").limits).toEqual([]);
+  });
+});

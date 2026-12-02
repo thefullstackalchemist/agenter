@@ -1,0 +1,69 @@
+/**
+ * Agent-agnostic conversation model. Transcripts read from disk (history) and live streams (chat)
+ * are both converted to these shapes, so the UI renders every agent the same way.
+ */
+
+export type ChatBlock =
+  | { type: "text"; text: string }
+  | { type: "thinking"; text: string }
+  | { type: "tool_use"; id: string; name: string; input: unknown }
+  | { type: "tool_result"; toolUseId: string; content: string; isError?: boolean }
+  | { type: "image"; mediaType?: string };
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant" | "system";
+  ts?: string;
+  blocks: ChatBlock[];
+  /** True for messages from a subagent / side conversation. */
+  sidechain?: boolean;
+  model?: string;
+}
+
+/** A session found on disk, possibly from before Agenters was installed. */
+export interface HistorySession {
+  agent: string;
+  externalSessionId: string;
+  cwd?: string;
+  title?: string;
+  gitBranch?: string;
+  startedAt?: string;
+  lastActivityAt?: string;
+  /** Where the transcript lives (for display only). */
+  transcriptPath?: string;
+}
+
+export interface LiveProcess {
+  agent: string;
+  pid: number;
+  externalSessionId: string;
+  cwd?: string;
+  startedAt?: string;
+  /** "interactive" (a terminal), "headless", ... as reported by the agent. */
+  kind?: string;
+}
+
+/** An image sent with a chat message. `data` is base64 without a data: prefix. */
+export interface ChatAttachment {
+  mediaType: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+  data: string;
+}
+
+export interface ContextFile {
+  path: string;
+  /** e.g. "user memory", "project CLAUDE.md", "auto memory", "scratchpad". */
+  label: string;
+  size: number;
+  modifiedAt: string;
+}
+
+/** Events a ChatRun emits while the agent works. */
+export type ChatStreamEvent =
+  | { type: "started"; sessionId: string; model?: string; cwd?: string; tools?: string[]; slashCommands?: string[]; skills?: string[] }
+  | { type: "message"; message: ChatMessage }
+  | { type: "delta"; messageId: string; text: string }
+  /** The agent wants to use a tool and needs a yes/no from the user (answer with ChatRun.answerPermission). */
+  | { type: "permission"; requestId: string; tool: string; summary: string; input: unknown }
+  | { type: "turn_end"; ok: boolean; error?: string; costUsd?: number; durationMs?: number }
+  | { type: "stderr"; text: string }
+  | { type: "exit"; code: number | null };
