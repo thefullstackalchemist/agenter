@@ -6,7 +6,8 @@ on:
 
 jobs:
   test:
-    name: test (${{ matrix.os }})
+    # Unique per matrix entry, so branch protection can require each check by name.
+    name: test (${{ matrix.os }}, node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
