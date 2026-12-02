@@ -5,9 +5,10 @@ import { platform } from "@agenters/core";
 export class Notifier {
   private open = new Map<string, Notification>();
 
-  constructor(private actions: { decide: (id: string, d: "allow" | "deny") => void; openSession: (sessionId?: string) => void }) {}
+  constructor(private actions: { decide: (id: string, d: "allow" | "deny") => void; openSession: (sessionId?: string) => void; openRoute: (route: string) => void }) {}
 
-  show(opts: { key: string; title: string; body: string; sessionId?: string; approvalId?: string }): void {
+  /** `route` (e.g. "/activity") opens that page on click instead of a session. */
+  show(opts: { key: string; title: string; body: string; sessionId?: string; approvalId?: string; route?: string }): void {
     if (!Notification.isSupported()) return;
     const withActions = !!opts.approvalId && platform.notificationsSupportActions();
     const n = new Notification({
@@ -29,7 +30,7 @@ export class Notifier {
       else if (index === 1) this.actions.decide(opts.approvalId, "deny");
       else this.actions.openSession(opts.sessionId);
     });
-    n.on("click", () => this.actions.openSession(opts.sessionId));
+    n.on("click", () => (opts.route ? this.actions.openRoute(opts.route) : this.actions.openSession(opts.sessionId)));
     n.on("close", () => this.open.delete(opts.key));
     this.close(opts.key);
     this.open.set(opts.key, n);

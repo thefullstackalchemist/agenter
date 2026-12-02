@@ -3,6 +3,7 @@ import type { Approvals } from "./approvals.js";
 import type { ChatManager } from "./chats.js";
 import type { LiveTracker } from "./services/live.js";
 import type { UsageService } from "./services/usage.js";
+import type { ConnectionsService } from "./githost/service.js";
 import type { ScoutManager } from "./scouts/manager.js";
 import type { ScoutStore } from "./scouts/store.js";
 
@@ -31,6 +32,7 @@ export interface DaemonContext {
   secrets: SecretStore;
   scoutStore: ScoutStore;
   scouts: ScoutManager;
+  connections: ConnectionsService;
   /** Sessions whose agent process was started by Agenters (from the hook's `driven` flag or our runs). */
   drivenSessions: Set<string>;
   decorate: (s: SessionRow) => DecoratedSession;
