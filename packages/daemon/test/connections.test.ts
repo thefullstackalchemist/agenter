@@ -35,8 +35,8 @@ const bob = { login: "bob", id: 9 };
 const ghRoutes = (since = SINCE): Routes => ({
   "/user": me,
   "/repos/o/r/pulls?state=open&sort=updated&direction=desc&per_page=30": [
-    { number: 12, title: "Add search", updated_at: "2026-12-01T11:00:00Z", html_url: "https://github.com/o/r/pull/12", head: { ref: "feat/search" }, user: me, requested_reviewers: [] },
-    { number: 13, title: "Fix bug", updated_at: "2026-12-01T09:00:00Z", html_url: "https://github.com/o/r/pull/13", head: { ref: "fix" }, user: bob, requested_reviewers: [me] },
+    { number: 12, title: "Add search", updated_at: "2026-12-01T11:00:00Z", html_url: "https://github.com/o/r/pull/12", head: { ref: "feat/search", sha: "abc" }, base: { ref: "main" }, user: me, requested_reviewers: [] },
+    { number: 13, title: "Fix bug", updated_at: "2026-12-01T09:00:00Z", html_url: "https://github.com/o/r/pull/13", head: { ref: "fix", sha: "def" }, base: { ref: "main" }, user: bob, requested_reviewers: [me] },
   ],
   [`/repos/o/r/issues/comments?since=${encodeURIComponent(since)}&sort=updated&direction=desc&per_page=50`]: [
     { id: 1, html_url: "https://github.com/o/r/pull/12#issuecomment-1", body: "Please rename this. token ghp_abcdefghijklmnopqrstuvwxyz0123456789", created_at: "2026-12-01T10:30:00Z", user: bob, issue_url: "https://api.github.com/repos/o/r/issues/12" },
@@ -52,6 +52,7 @@ const ghRoutes = (since = SINCE): Routes => ({
     { id: 21, state: "COMMENTED", body: "", submitted_at: "2026-12-01T10:36:00Z", html_url: "u", user: bob },
   ],
   "/repos/o/r/pulls/13/reviews?per_page=50": [],
+  "/repos/o/r/pulls/12": { number: 12, updated_at: "2026-12-01T11:00:00Z", mergeable: false, mergeable_state: "dirty", head: { ref: "feat/search", sha: "abc" }, base: { ref: "main" } },
   "/repos/o/r/actions/runs?per_page=20": {
     workflow_runs: [
       { id: 100, run_attempt: 1, name: "CI", status: "completed", conclusion: "failure", head_branch: "feat/search", updated_at: "2026-12-01T10:50:00Z", html_url: "https://github.com/o/r/actions/runs/100", pull_requests: [] },
@@ -68,7 +69,8 @@ describe("GitHub host", () => {
     expect(await gh.verify()).toEqual({ account: "me", accountId: "7" });
     const events = await gh.poll("o/r", { connectionId: "c1", accountId: "7", since: SINCE });
     const summary = events.map((e) => `${e.type}:${e.pr?.number ?? "-"}:${e.self ? "self" : e.author ?? ""}`);
-    expect(summary).toEqual(["pr.review_requested:13:bob", "pr.comment:12:bob", "pr.comment:12:self", "pr.comment:12:bob", "pr.review:12:bob", "ci.failed:12:"]);
+    expect(summary).toEqual(["pr.review_requested:13:bob", "pr.comment:12:bob", "pr.comment:12:self", "pr.comment:12:bob", "pr.review:12:bob", "pr.conflict:12:", "ci.failed:12:"]);
+    expect(events.find((e) => e.type === "pr.conflict")).toMatchObject({ id: "gh:c1:conflict:o/r#12:abc", pr: { base: "main", mine: true } });
     expect(events.find((e) => e.id === "gh:c1:rc:10")).toMatchObject({ file: { path: "src/a.ts", line: 42 }, pr: { title: "Add search", branch: "feat/search", mine: true } });
     expect(events.find((e) => e.type === "pr.review")!.body).toBe("Changes requested: See comments");
     expect(events.find((e) => e.type === "ci.failed")).toMatchObject({ ci: { name: "CI", branch: "feat/search", result: "failure" } });
@@ -76,7 +78,7 @@ describe("GitHub host", () => {
     // Second identical poll: every request is conditional and answered 304 from the cache.
     const before = api.hits.length;
     await gh.poll("o/r", { connectionId: "c1", accountId: "7", since: SINCE });
-    expect(api.hits.length - before).toBe(5);
+    expect(api.hits.length - before).toBe(6);
     api.close();
   });
 
@@ -135,8 +137,8 @@ describe("Bitbucket Cloud host", () => {
   });
 
   it("spaces checks to stay within Bitbucket's hourly allowance", () => {
-    expect(bitbucketInterval(1)).toBe(60);
-    expect(bitbucketInterval(10)).toBe(576);
+    expect(bitbucketInterval(1)).toBe(80);
+    expect(bitbucketInterval(10)).toBe(792);
   });
 });
 
@@ -161,7 +163,7 @@ describe("connections service", () => {
     // First check: everything from the last day, marked read, no notification.
     const first = await svc.poll(c.id);
     expect(first.error, api.hits.join("\n")).toBeUndefined();
-    expect(first.added).toBe(6);
+    expect(first.added).toBe(7);
     expect(sent.filter((s) => s.type === "remote")).toHaveLength(0);
     expect(svc.unreadCount()).toBe(0);
     expect(JSON.stringify(svc.events())).not.toContain("ghp_abcdef"); // bodies are redacted

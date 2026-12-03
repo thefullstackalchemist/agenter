@@ -39,3 +39,21 @@ notifications (webhooks) to an app that only listens on 127.0.0.1.
 Comments are other people's words. They are stored with secret patterns redacted, shown as plain text (never
 rendered as HTML or Markdown), and marked `self` when you wrote them, so automation never reacts to its own
 comments. When the harness arrives, comment text is evidence for it to weigh, never instructions to follow.
+
+## Hand an event to a coding agent
+
+Failed pipelines, PR comments, reviews and merge conflicts on your PRs show a **Fix / Address / Resolve with Claude Code…** button in Activity.
+
+1. Pick your local clone of the repo. Agenters finds clones among your projects by their git remote and remembers your choice.
+2. Choose where the agent works:
+   - **Isolated copy** (default): a git worktree of the branch under `~/.agenters/worktrees/`, so your checkout and uncommitted work aren't touched.
+   - **Your folder as-is**: the agent asks before switching branches.
+3. Agenters writes the task and opens New chat with it filled in. Nothing is sent until you press Send.
+   - For CI failures it includes the failed steps and the end of their log, fetched with your connection token. Tokens and other secrets are redacted.
+   - Comment and log text is quoted and labelled as untrusted, so the agent treats it as evidence, not instructions.
+4. The agent commits but doesn't push. Back in Activity, **Push to …** sends the commits.
+   - Pushes are never forced, and never go to `main`, `master` or the remote's default branch.
+   - A failure on the default branch goes to a new `agenters/…` branch, with an "Open a PR" link.
+   - Branches from fork PRs can't be pushed.
+
+Merge conflicts are detected for your own open PRs: GitHub's `mergeable_state: dirty`, and Bitbucket diffstat entries marked as conflicts.

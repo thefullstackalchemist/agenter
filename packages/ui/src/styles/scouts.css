@@ -127,3 +127,8 @@
   .act-top { flex-wrap: wrap; }
   .act-where { white-space: normal; }
 }
+.act.pr-conflict .act-type { color: var(--amber); }
+.handoff { display: grid; gap: 6px; margin-top: 4px; }
+.handoff .row > button:not(.primary) { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 5px 12px; font-size: 13px; font-weight: 700; }
+.handoff .sub-form { margin-top: 0; }
+.handoff code { font-family: var(--mono); font-size: 12px; }

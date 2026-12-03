@@ -4,10 +4,10 @@
  */
 import type { RemoteEvent, RepoRef } from "@agenters/core";
 import { JsonClient } from "./http.js";
-import { clip, HostError, type GitHost, type GitHostCredentials, type PollContext } from "./types.js";
+import { clip, HostError, tailLog, type FailureLog, type GitHost, type GitHostCredentials, type PollContext } from "./types.js";
 
 interface GhUser { login: string; id: number }
-interface GhPull { number: number; title: string; updated_at: string; html_url: string; head: { ref: string }; user: GhUser | null; requested_reviewers?: GhUser[] }
+interface GhPull { number: number; title: string; updated_at: string; html_url: string; head: { ref: string; sha: string }; base?: { ref: string }; user: GhUser | null; requested_reviewers?: GhUser[]; mergeable?: boolean | null; mergeable_state?: string }
 interface GhComment { id: number; html_url: string; body: string; created_at: string; user: GhUser | null; issue_url?: string; pull_request_url?: string; path?: string; line?: number | null; original_line?: number | null }
 interface GhReview { id: number; state: string; body: string; submitted_at?: string; html_url: string; user: GhUser | null }
 interface GhRun { id: number; run_attempt?: number; name?: string; display_title?: string; status: string; conclusion: string | null; head_branch: string; updated_at: string; html_url: string; pull_requests?: { number: number }[] }
@@ -54,7 +54,7 @@ export class GitHubHost implements GitHost {
     const isMe = (u: GhUser | null) => !!u && String(u.id) === ctx.accountId;
 
     const pulls = await this.http.get<GhPull[]>(`${r}/pulls?state=open&sort=updated&direction=desc&per_page=30`);
-    const prs = new Map(pulls.map((p) => [p.number, { number: p.number, title: p.title, branch: p.head.ref, mine: isMe(p.user) }]));
+    const prs = new Map(pulls.map((p) => [p.number, { number: p.number, title: p.title, branch: p.head.ref, base: p.base?.ref, mine: isMe(p.user) }]));
     const prByBranch = new Map(pulls.map((p) => [p.head.ref, p.number]));
 
     for (const p of pulls) {
@@ -97,6 +97,13 @@ export class GitHubHost implements GitHost {
       }
     }
 
+    // Merge conflicts: GitHub computes `mergeable` per PR, so ask for each of your open PRs (unchanged answers are free 304s).
+    for (const p of pulls.filter((p) => isMe(p.user)).slice(0, MAX_PR_DETAILS)) {
+      const d = await this.http.get<GhPull>(`${r}/pulls/${p.number}`);
+      if (d.mergeable === false && d.mergeable_state === "dirty")
+        events.push({ ...base, id: `gh:${ctx.connectionId}:conflict:${repo}#${p.number}:${p.head.sha}`, type: "pr.conflict", at: d.updated_at, url: p.html_url, pr: prs.get(p.number), body: `Conflicts with ${p.base?.ref ?? "the base branch"}` });
+    }
+
     const runs = await this.http.get<{ workflow_runs: GhRun[] }>(`${r}/actions/runs?per_page=20`);
     for (const run of runs.workflow_runs ?? []) {
       if (run.status !== "completed" || run.updated_at <= since || !run.conclusion) continue;
@@ -110,9 +117,27 @@ export class GitHubHost implements GitHost {
         at: run.updated_at,
         url: run.html_url,
         pr: n ? (prs.get(n) ?? { number: n }) : undefined,
-        ci: { name: run.name ?? run.display_title ?? "Workflow", branch: run.head_branch, result: run.conclusion },
+        ci: { name: run.name ?? run.display_title ?? "Workflow", branch: run.head_branch, result: run.conclusion, runId: String(run.id) },
       });
     }
     return events;
+  }
+
+  async failureLog(repo: string, ev: RemoteEvent): Promise<FailureLog | undefined> {
+    if (!ev.ci?.runId || !/^\d+$/.test(ev.ci.runId)) return undefined;
+    const r = `${this.base}/repos/${repo}`;
+    const { jobs } = await this.http.get<{ jobs: { id: number; name: string; conclusion: string | null; steps?: { name: string; conclusion: string | null }[] }[] }>(`${r}/actions/runs/${ev.ci.runId}/jobs?filter=latest&per_page=50`);
+    const failed = jobs.filter((j) => j.conclusion && FAILED.has(j.conclusion));
+    if (!failed.length) return undefined;
+    const steps = failed.flatMap((j) => (j.steps ?? []).filter((s) => s.conclusion && FAILED.has(s.conclusion)).map((s) => `${j.name} › ${s.name}`));
+    const logs: string[] = [];
+    for (const j of failed.slice(0, 2)) {
+      try {
+        logs.push(`## ${j.name}\n${tailLog(await this.http.text(`${r}/actions/jobs/${j.id}/logs`), failed.length > 1 ? 80 : 150)}`);
+      } catch (e) {
+        logs.push(`## ${j.name}\n(log unavailable: ${(e as Error).message})`);
+      }
+    }
+    return { steps, log: logs.join("\n\n") };
   }
 }

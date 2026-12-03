@@ -15,6 +15,17 @@ export class JsonClient {
     private timeoutMs = 20_000,
   ) {}
 
+  /** GET a text resource (CI logs). Redirects are followed; fetch drops the auth header when leaving the host. */
+  async text(url: string, maxBytes = 2_000_000): Promise<string> {
+    this.requests++;
+    const r = await fetch(url, { headers: this.headers, signal: AbortSignal.timeout(this.timeoutMs) }).catch((e: Error) => {
+      throw new HostError(`Couldn't reach ${this.hostLabel}: ${e.message}`);
+    });
+    if (!r.ok) throw new HostError(r.status === 401 || r.status === 403 ? `${this.hostLabel} refused the log (HTTP ${r.status}): the token may lack read access to Actions/Pipelines.` : `${this.hostLabel} answered HTTP ${r.status} for the log.`, r.status);
+    const t = await r.text();
+    return t.length > maxBytes ? t.slice(-maxBytes) : t;
+  }
+
   async get<T>(url: string): Promise<T> {
     const cached = this.cache.get(url);
     this.requests++;
