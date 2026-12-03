@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Api, RemoteEvent } from "./api";
 import { timeAgo } from "./format";
 import { HandoffActions } from "./Handoff";
+import { Beacons } from "./Beacons";
 
 const TYPE_LABEL: Record<RemoteEvent["type"], string> = {
   "pr.comment": "Comment",
@@ -44,6 +45,7 @@ export function ActivityView({ api }: { api: Api }) {
           </button>
         )}
       </div>
+      <Beacons api={api} />
       {connected === false && (
         <div className="banner warn">
           Connect GitHub or Bitbucket and pick repos in <a href="#/settings">Settings</a> to see PR comments and pipelines here.

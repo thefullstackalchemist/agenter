@@ -11,6 +11,7 @@ import { Markdown } from "../markdown";
 import { extractFinding, handoffPrompt } from "./finding";
 import { ScoutMark } from "./ScoutMark";
 import { goScout } from "./routes";
+import { PatrolsPanel } from "./Patrols";
 
 type ScoutEvent = { type: string; message?: ChatMessage; text?: string; ok?: boolean; error?: string };
 
@@ -143,6 +144,7 @@ export function ScoutView({ api, id, conversation }: { api: Api; id: string; con
 
       <div className="scout-body">
         <aside className="scout-history" aria-label="Past conversations">
+          <PatrolsPanel api={api} scoutId={id} disabled={missing.length > 0} />
           <h3>Log</h3>
           <p className="muted small">For you to look back at. Scouts never see it.</p>
           {past.length === 0 && <p className="muted small">No conversations yet.</p>}

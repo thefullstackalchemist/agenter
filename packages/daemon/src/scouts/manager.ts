@@ -31,6 +31,9 @@ interface ActiveRun {
   secrets: string[];
   idle?: NodeJS.Timeout;
   off: () => void;
+  /** Assistant text of the current turn, by message id (a message can be re-emitted as it grows). */
+  turnText: Map<string, string>;
+  waiters: { resolve: (text: string) => void; reject: (e: Error) => void }[];
 }
 
 /** Claude Code's `--mcp-config` file format; other adapters receive the same file. */
@@ -107,7 +110,7 @@ export class ScoutManager {
       if (mcpFile) fs.rmSync(mcpFile, { force: true });
       throw new HttpError(500, (e as Error).message);
     }
-    const entry: ActiveRun = { scoutId, run, busy: true, mcpFile, secrets: this.store.secretValues(scoutId), off: () => {} };
+    const entry: ActiveRun = { scoutId, run, busy: true, mcpFile, secrets: this.store.secretValues(scoutId), off: () => {}, turnText: new Map(), waiters: [] };
     this.runs.set(convId, entry);
     this.store.log(scoutId, convId, { type: "meta", scoutId, title: text.trim().split("\n")[0]!.slice(0, 120), startedAt: new Date().toISOString() }, entry.secrets);
     this.userMessage(convId, entry, text);
@@ -137,7 +140,18 @@ export class ScoutManager {
       if (ev.message.role === "user" && ev.message.blocks.every((b) => b.type === "text")) return; // our own echo
       this.store.log(entry.scoutId, convId, { type: "message", message: ev.message }, entry.secrets);
     }
-    if (ev.type === "turn_end") entry.busy = false;
+    if (ev.type === "message" && ev.message.role === "assistant" && !ev.message.sidechain) {
+      const text = ev.message.blocks.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
+      if (text) entry.turnText.set(ev.message.id, text);
+    }
+    if (ev.type === "turn_end") {
+      entry.busy = false;
+      const text = scrub([...entry.turnText.values()].join("\n\n"), entry.secrets);
+      entry.turnText.clear();
+      const waiters = entry.waiters.splice(0);
+      const failed = (ev as { ok?: boolean; error?: string }).ok === false;
+      for (const w of waiters) failed ? w.reject(new Error((ev as { error?: string }).error ?? "the scout's turn failed")) : w.resolve(text);
+    }
     if (ev.type === "permission") {
       // Never reached with --permission-prompts none, but if an adapter asks anyway the answer is always no.
       entry.run.answerPermission?.(ev.requestId, "deny", "Scouts are read-only.");
@@ -159,8 +173,29 @@ export class ScoutManager {
     if (entry.idle) clearTimeout(entry.idle);
     entry.off();
     if (entry.mcpFile) fs.rmSync(entry.mcpFile, { force: true });
+    for (const w of entry.waiters.splice(0)) w.reject(new Error("The scout stopped before answering."));
     this.store.log(entry.scoutId, convId, { type: "end", at: new Date().toISOString() }, entry.secrets);
     this.emit(convId, entry, { type: "ended" });
+  }
+
+  /** The full text of the current turn's answer, once the turn ends. */
+  waitForAnswer(convId: string, timeoutMs: number): Promise<string> {
+    const entry = this.runs.get(convId);
+    if (!entry) return Promise.reject(new Error("The scout conversation isn't running."));
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => {
+        entry.waiters = entry.waiters.filter((w) => w !== waiter);
+        reject(new Error(`No answer within ${Math.round(timeoutMs / 60_000)} min.`));
+      }, timeoutMs);
+      t.unref();
+      const waiter = { resolve: (x: string) => (clearTimeout(t), resolve(x)), reject: (e: Error) => (clearTimeout(t), reject(e)) };
+      entry.waiters.push(waiter);
+    });
+  }
+
+  /** Conversations running right now (the patrol scheduler leaves room for people asking). */
+  activeCount() {
+    return this.runs.size;
   }
 
   interrupt(convId: string) {

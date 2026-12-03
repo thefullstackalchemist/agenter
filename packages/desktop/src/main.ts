@@ -2,8 +2,8 @@
  * Desktop app entry: menu-bar icon + panel, notch island, notifications, and the main window. All data
  * comes from the local daemon (started here unless the CLI already runs one).
  */
-import type { RemoteEvent } from "@agenters/shared";
-import { describe as describeRemote, worthNotifying } from "./remote-notify.js";
+import type { Beacon, RemoteEvent } from "@agenters/shared";
+import { describeBeacon, describe as describeRemote, worthNotifying } from "./remote-notify.js";
 import { app, BrowserWindow, Notification, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
@@ -152,6 +152,11 @@ function onStreamEvent(type: string, data: Record<string, unknown>) {
       const events = ((data as { events?: RemoteEvent[] }).events ?? []).filter(worthNotifying);
       if (events.length > 3) return notifier.show({ key: "remote:batch", title: `${events.length} updates on your repos`, body: "Comments, reviews and pipelines", route: "/activity" });
       for (const e of events) notifier.show({ key: `remote:${e.id}`, ...describeRemote(e), route: "/activity" });
+      return;
+    }
+    case "beacon": {
+      const b = (data as { beacon?: Beacon }).beacon;
+      if (b) notifier.show({ key: `beacon:${b.id}`, ...describeBeacon(b), route: "/activity" });
       return;
     }
     case "approval.resolved":

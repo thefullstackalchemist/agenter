@@ -47,6 +47,7 @@ export function scoutRoutes(r: Router, ctx: DaemonContext) {
   });
   r.delete("/api/scouts/:id", ({ params }) => {
     scouts.stopScout(params.id!);
+    ctx.patrols.removeForScout(params.id!);
     return { ok: store.delete(params.id!) };
   });
 

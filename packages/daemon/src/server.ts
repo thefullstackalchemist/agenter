@@ -14,6 +14,8 @@ import { miscRoutes } from "./routes/misc.js";
 import { connectionRoutes } from "./routes/connections.js";
 import { ConnectionsService } from "./githost/service.js";
 import { scoutRoutes } from "./routes/scouts.js";
+import { patrolRoutes } from "./routes/patrols.js";
+import { PatrolService } from "./scouts/patrols.js";
 import { sessionRoutes } from "./routes/sessions.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { ScoutManager } from "./scouts/manager.js";
@@ -48,6 +50,8 @@ export interface DaemonOptions {
   log?: (msg: string) => void;
   /** How often to look for connections due a check (ms). 0 turns polling off (tests). Default 15s. */
   connectionsTickMs?: number;
+  /** How often to look for patrols due a run (ms). 0 turns patrols off (tests). Default 30s. */
+  patrolsTickMs?: number;
   /** Secret store (default: the OS keychain, or ~/.agenters/secrets.json where there is none). */
   secrets?: SecretStore;
 }
@@ -84,6 +88,8 @@ export function createDaemon(opts: DaemonOptions) {
   scouts.sweep();
   const connections = new ConnectionsService(path.join(paths.home, "connections.json"), path.join(paths.dataDir, "remote-events.json"), secrets, broadcast, log);
   connections.start(opts.connectionsTickMs ?? 15_000);
+  const patrols = new PatrolService(path.join(paths.home, "patrols.json"), path.join(paths.dataDir, "beacons.json"), scoutStore, scouts, broadcast, log);
+  patrols.start(opts.patrolsTickMs ?? 30_000);
   const usage = new UsageService(adapters, (u) => broadcast("usage", u), opts.usagePollMs ?? 3 * 60_000, () => clients.size > 0);
 
   function decorate(s: SessionRow): DecoratedSession {
@@ -114,6 +120,7 @@ export function createDaemon(opts: DaemonOptions) {
     scoutStore,
     scouts,
     connections,
+    patrols,
     drivenSessions: new Set(),
     decorate,
     syncHistory: () => {
@@ -163,6 +170,7 @@ export function createDaemon(opts: DaemonOptions) {
   miscRoutes(router, ctx);
   settingsRoutes(router, ctx);
   scoutRoutes(router, ctx);
+  patrolRoutes(router, ctx);
   connectionRoutes(router, ctx);
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
@@ -215,6 +223,7 @@ export function createDaemon(opts: DaemonOptions) {
       usage.close();
       live.close();
       chats.closeAll();
+      patrols.stop();
       scouts.closeAll();
       connections.close();
       approvals.releaseAll();
