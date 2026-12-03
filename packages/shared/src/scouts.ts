@@ -91,3 +91,72 @@ export const PROVIDER_DEFAULTS: Record<ProviderKind, { baseUrl: string; label: s
   openrouter: { baseUrl: "https://openrouter.ai/api/v1", label: "OpenRouter", needsKey: true, local: false },
   ollama: { baseUrl: "http://127.0.0.1:11434/v1", label: "Ollama", needsKey: false, local: true },
 };
+
+// ---- Patrols: scheduled scout checks that raise beacons
+
+/** How often a patrol may run, in minutes. */
+export const PATROL_INTERVALS = [15, 30, 60, 180, 360, 720, 1440] as const;
+
+export type PatrolStatus = "ok" | "beacon" | "unclear" | "error";
+
+export interface PatrolRun {
+  at: string;
+  status: PatrolStatus;
+  /** The scout conversation that did the check (its log is kept like any other). */
+  conversationId?: string;
+  /** One line: the verdict, or why it failed. */
+  summary?: string;
+}
+
+export interface PatrolInfo {
+  id: string;
+  scoutId: string;
+  name: string;
+  /** What to check, in plain words. */
+  check: string;
+  everyMinutes: number;
+  enabled: boolean;
+  createdAt: string;
+  nextAt?: string;
+  running?: boolean;
+  /** Most recent first, at most 20. */
+  runs: PatrolRun[];
+}
+
+export type Severity = "low" | "medium" | "high";
+
+/** An anomaly a patrol raised. Repeats of an open beacon update it instead of raising a new one. */
+export interface Beacon {
+  id: string;
+  patrolId: string;
+  patrolName: string;
+  scoutId: string;
+  scoutName: string;
+  /** Project folder the scout reads, where a fix would be made. */
+  project: string;
+  at: string;
+  /** When it was last seen again by a later run. */
+  lastSeenAt: string;
+  repeats: number;
+  severity?: Severity;
+  /** The scout's Finding section (or its whole answer). */
+  finding: string;
+  conversationId: string;
+  read?: boolean;
+  /** Dismissed by the user, or cleared by a later run that found nothing wrong. The next anomaly raises a new beacon. */
+  closedAt?: string;
+  closedBy?: "user" | "patrol";
+  handoff?: BeaconHandoff;
+}
+
+export interface BeaconHandoff {
+  at: string;
+  cwd: string;
+  worktree: boolean;
+  /** Local branch made for the fix (isolated copies only). */
+  branch?: string;
+  remote?: string;
+  /** Commit the isolated copy started from. */
+  baseSha?: string;
+  pushedAt?: string;
+}

@@ -54,3 +54,24 @@ When a scout spots an anomaly, it ends its answer with a **Finding** section: wh
 how severe it is, and a suggested fix. **Hand off…** opens a new chat with a coding agent in the same project,
 prefilled with the finding. The agent is asked to verify the finding before changing anything. Nothing is
 sent until you press send.
+
+## Patrols and beacons
+
+A **patrol** is a scout's check on a schedule: a name, what to check in plain words, and how often (every 15 minutes up to daily). Add one from the Patrols panel on a scout's page.
+
+- **Each run is an ordinary scout conversation.** It's fresh and read-only, and it's kept in the scout's log. The scout ends its answer with a verdict line, `PATROL: OK` or `PATROL: BEACON`.
+- **A beacon is raised for anything that needs you.** It shows in Activity, comes with a desktop notification, and counts in the Activity badge.
+  - If a later run finds the same problem, the open beacon is updated ("seen 3×"). You aren't notified again.
+  - An all-clear run closes the beacon.
+  - **Dismiss** closes it by hand.
+  - In both cases, the next anomaly raises a new beacon.
+- **Fix with Claude Code…** prepares the fix in one of two places:
+  - an isolated git worktree on a new `agenters/patrol-…` branch, made from the commit your checkout is on, so your uncommitted work isn't touched;
+  - or your folder as-is.
+
+  The finding is quoted to the agent as evidence to verify, not as instructions. The agent commits. **Push branch** pushes that new branch and offers a link to open a PR. Agenters never pushes to an existing branch.
+- **Scheduling limits:**
+  - Patrols run one at a time and leave a scout slot free for you.
+  - A check that's overdue, for example after the Mac slept, runs once rather than catching up on every missed run.
+  - A run that takes longer than 15 minutes is recorded as failed.
+- **Usage:** each run uses your agent's usage like any other conversation. Pick an interval to match.

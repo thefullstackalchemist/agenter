@@ -19,3 +19,10 @@ describe("code-host notifications", () => {
     expect(describeRemote(ev({ author: "bob", body: "rename this", pr: { number: 12, title: "Add search" } }))).toEqual({ title: "bob commented on #12 Add search", body: "rename this" });
   });
 });
+
+describe("beacon notifications", () => {
+  it("names the patrol and severity and shows the first line of the finding", async () => {
+    const { describeBeacon } = await import("../src/remote-notify.js");
+    expect(describeBeacon({ id: "b", patrolId: "p", patrolName: "Error rate", scoutId: "s", scoutName: "Datadog", project: "/x", at: "", lastSeenAt: "", repeats: 0, severity: "high", finding: "**What:** 5xx at 4%\nmore", conversationId: "c" })).toEqual({ title: "Beacon (high): Error rate", body: "Datadog scout · What: 5xx at 4%" });
+  });
+});

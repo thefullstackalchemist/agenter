@@ -130,7 +130,9 @@ export function App() {
   const [connected, setConnected] = useState(false);
   const [hooksMissing, setHooksMissing] = useState<string[]>([]);
   const [tick, setTick] = useState(0);
-  const [unread, setUnread] = useState(0);
+  const [remoteUnread, setUnread] = useState(0);
+  const [beaconUnread, setBeaconUnread] = useState(0);
+  const unread = remoteUnread + beaconUnread;
   const [listWidth, setListWidth] = useState(loadListWidth);
   const [query, setQuery] = useState(route.name === "search" ? route.q : "");
   const refreshTimer = useRef<number>();
@@ -157,6 +159,7 @@ export function App() {
 
   useEffect(() => {
     api?.connections().then((r) => setUnread(r.unread), () => {});
+    api?.beacons().then((r) => setBeaconUnread(r.unread), () => {});
   }, [api]);
 
   useEffect(() => {
@@ -164,6 +167,7 @@ export function App() {
     const stop = api.stream((type, data) => {
       api.dispatch(type, data);
       if (type === "remote" || type === "remote.read") setUnread((data as { unread: number }).unread);
+      if (type === "beacons" || type === "beacon") setBeaconUnread((data as { unread: number }).unread);
       if (type === "chat" && (data as { event?: { type?: string } }).event?.type === "delta") return; // too chatty to refresh lists
       if (!["event", "session", "sessions", "chat", "live"].includes(type)) return;
       window.clearTimeout(refreshTimer.current);

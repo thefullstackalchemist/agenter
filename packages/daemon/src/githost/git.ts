@@ -151,3 +151,31 @@ export async function pushHead(cwd: string, remote: string, branch: string): Pro
   if (!isSafeBranch(branch)) throw new GitError("unsafe branch name");
   await git(cwd, ["push", "--", remote, `HEAD:refs/heads/${branch}`], 120_000);
 }
+
+/** A worktree of the folder's current commit on a new local branch: a clean place for a fix, without the user's uncommitted work. */
+export async function addWorktreeAtHead(opts: { repo: string; root: string; label: string }): Promise<{ path: string; localBranch: string; baseSha: string }> {
+  const id = crypto.randomBytes(3).toString("hex");
+  const slug = opts.label.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50) || "fix";
+  const localBranch = `agenters/${slug}-${id}`;
+  const dir = path.join(opts.root, `${slug}-${id}`);
+  fs.mkdirSync(opts.root, { recursive: true });
+  const baseSha = await git(opts.repo, ["rev-parse", "HEAD"], 5000);
+  await git(opts.repo, ["worktree", "add", "-b", localBranch, "--", dir, baseSha]);
+  return { path: dir, localBranch, baseSha };
+}
+
+/** The remote to push a new branch to: "origin" when there is one, else the first remote. */
+export async function pushRemote(repo: string): Promise<{ name: string; url: string } | undefined> {
+  const lines = (await git(repo, ["remote", "-v"], 5000)).split("\n").filter((l) => l.endsWith("(push)"));
+  const parsed = lines.map((l) => l.split(/\s+/)).map(([name, url]) => ({ name: name!, url: url! }));
+  return parsed.find((r) => r.name === "origin") ?? parsed[0];
+}
+
+/** A web link to open a PR from `branch`, for GitHub and Bitbucket remotes. */
+export function newPrUrl(remoteUrl: string, branch: string, base: string): string | undefined {
+  const r = parseRemoteUrl(remoteUrl);
+  if (!r) return undefined;
+  if (r.host === "bitbucket.org") return `https://bitbucket.org/${r.repo}/pull-requests/new?source=${encodeURIComponent(branch)}&dest=${encodeURIComponent(base)}`;
+  if (r.host === "github.com" || r.host.startsWith("github.")) return `https://${r.host}/${r.repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(branch)}?expand=1`;
+  return undefined;
+}

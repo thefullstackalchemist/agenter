@@ -1,7 +1,7 @@
 import type { ConnectionInfo, GitHostKind, GitHostKindInfo, RemoteEvent, RepoRef } from "@agenters/shared";
 export type { ConnectionInfo, GitHostKind, GitHostKindInfo, RemoteEvent, RepoRef };
-import type { AgentBrand, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState } from "@agenters/shared";
-export type { AgentBrand, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState };
+import type { AgentBrand, Beacon, PatrolInfo, PatrolRun, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState } from "@agenters/shared";
+export type { AgentBrand, Beacon, PatrolInfo, PatrolRun, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState };
 
 export interface ProviderTest {
   ok: boolean;
@@ -265,6 +265,38 @@ export class Api {
     if (params.unread) q.set("unread", "1");
     return this.req<{ events: RemoteEvent[]; unread: number }>(`/api/remote-events?${q}`);
   }
+  // ---- patrols and beacons
+  patrols(scoutId?: string) {
+    return this.req<{ patrols: PatrolInfo[] }>(`/api/patrols${scoutId ? `?scout=${encodeURIComponent(scoutId)}` : ""}`).then((r) => r.patrols);
+  }
+  createPatrol(body: { scoutId: string; name: string; check: string; everyMinutes: number; enabled?: boolean }) {
+    return this.req<PatrolInfo>("/api/patrols", { method: "POST", body: JSON.stringify(body) });
+  }
+  patchPatrol(id: string, body: Partial<{ name: string; check: string; everyMinutes: number; enabled: boolean }>) {
+    return this.req<PatrolInfo>(`/api/patrols/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) });
+  }
+  deletePatrol(id: string) {
+    return this.req<{ ok: boolean }>(`/api/patrols/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+  runPatrol(id: string) {
+    return this.req<{ ok: boolean }>(`/api/patrols/${encodeURIComponent(id)}/run`, { method: "POST" });
+  }
+  beacons() {
+    return this.req<{ beacons: Beacon[]; unread: number }>("/api/beacons");
+  }
+  markBeaconsRead(ids: string[] | "all") {
+    return this.req<{ ok: boolean; unread: number }>("/api/beacons/read", { method: "POST", body: JSON.stringify({ ids }) });
+  }
+  closeBeacon(id: string) {
+    return this.req<Beacon>(`/api/beacons/${encodeURIComponent(id)}/close`, { method: "POST" });
+  }
+  prepareBeacon(id: string, isolated: boolean) {
+    return this.req<{ cwd: string; prompt: string; handoff: NonNullable<Beacon["handoff"]> }>(`/api/beacons/${encodeURIComponent(id)}/prepare`, { method: "POST", body: JSON.stringify({ isolated }) });
+  }
+  pushBeacon(id: string) {
+    return this.req<{ ok: boolean; branch: string; commits: number; prUrl?: string }>(`/api/beacons/${encodeURIComponent(id)}/push`, { method: "POST" });
+  }
+
   eventClones(id: string) {
     return this.req<{ clones: { path: string; remote: string }[]; remembered: string | null }>(`/api/remote-events/${encodeURIComponent(id)}/clones`);
   }
