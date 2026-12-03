@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Api, RemoteEvent } from "./api";
 import { timeAgo } from "./format";
+import { HandoffActions } from "./Handoff";
 
 const TYPE_LABEL: Record<RemoteEvent["type"], string> = {
   "pr.comment": "Comment",
   "pr.review": "Review",
   "pr.review_requested": "Review requested",
+  "pr.conflict": "Merge conflict",
   "ci.failed": "Pipeline failed",
   "ci.passed": "Pipeline passed",
 };
@@ -27,7 +29,7 @@ export function ActivityView({ api }: { api: Api }) {
   useEffect(() => {
     load();
     api.connections().then((r) => setConnected(r.connections.some((c) => c.repos.length > 0)), () => {});
-    return api.subscribe((t) => (t === "remote" || t === "connections") && load());
+    return api.subscribe((t) => (t === "remote" || t === "connections" || t === "remote.read") && load());
   }, [api, load]);
   const repos = useMemo(() => [...new Set((events ?? []).map((e) => e.repo))].sort(), [events]);
   const unread = (events ?? []).filter((e) => !e.read);
@@ -96,6 +98,7 @@ export function ActivityView({ api }: { api: Api }) {
               <a href={e.url} target="_blank" rel="noreferrer" onClick={() => !e.read && void api.markRemoteRead([e.id])}>
                 Open on {e.host === "github" ? "GitHub" : "Bitbucket"} →
               </a>
+              <HandoffActions api={api} e={e} />
             </li>
           ))}
         </ul>

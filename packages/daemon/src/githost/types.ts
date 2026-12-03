@@ -21,6 +21,24 @@ export interface GitHost {
   verify(): Promise<{ account: string; accountId: string }>;
   listRepos(): Promise<RepoRef[]>;
   poll(repo: string, ctx: PollContext): Promise<RemoteEvent[]>;
+  /** For a failed CI event: the failed steps and the end of their log. */
+  failureLog?(repo: string, ev: RemoteEvent): Promise<FailureLog | undefined>;
+}
+
+export interface FailureLog {
+  steps: string[];
+  /** The last lines of the failing step's log (ANSI codes and timestamps stripped). */
+  log: string;
+}
+
+/** Keep the end of a log, where the error usually is. */
+export function tailLog(text: string, lines = 150): string {
+  const clean = text
+    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, "")
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/, ""))
+    .filter((l) => l.trim());
+  return clean.slice(-lines).join("\n");
 }
 
 export class HostError extends Error {

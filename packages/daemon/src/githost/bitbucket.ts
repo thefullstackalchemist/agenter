@@ -5,7 +5,7 @@
  */
 import type { RemoteEvent, RepoRef } from "@agenters/core";
 import { JsonClient } from "./http.js";
-import { clip, HostError, type GitHost, type GitHostCredentials, type PollContext } from "./types.js";
+import { clip, HostError, tailLog, type FailureLog, type GitHost, type GitHostCredentials, type PollContext } from "./types.js";
 
 interface BbUser { account_id?: string; uuid?: string; display_name?: string; nickname?: string }
 interface Page<T> { values: T[]; next?: string }
@@ -14,7 +14,8 @@ interface BbPull {
   title: string;
   updated_on: string;
   author?: BbUser;
-  source: { branch: { name: string } };
+  source: { branch: { name: string }; commit?: { hash: string } };
+  destination?: { branch: { name: string } };
   links: { html: { href: string } };
   reviewers?: BbUser[];
   participants?: { user: BbUser; role: string; approved: boolean; state?: string | null; participated_on?: string | null }[];
@@ -71,7 +72,7 @@ export class BitbucketCloudHost implements GitHost {
     const after = (t?: string | null) => !!t && Date.parse(t) > Date.parse(since);
 
     const pulls = (await this.http.get<Page<BbPull>>(`${r}/pullrequests?state=OPEN&pagelen=30&sort=-updated_on`)).values;
-    const prs = new Map(pulls.map((p) => [p.id, { number: p.id, title: p.title, branch: p.source.branch.name, mine: isMe(p.author) }]));
+    const prs = new Map(pulls.map((p) => [p.id, { number: p.id, title: p.title, branch: p.source.branch.name, base: p.destination?.branch.name, mine: isMe(p.author) }]));
     const prByBranch = new Map(pulls.map((p) => [p.source.branch.name, p.id]));
 
     // Reviewers, approvals and comments need each PR; only look at PRs updated since the last check.
@@ -85,6 +86,13 @@ export class BitbucketCloudHost implements GitHost {
         const verdict = x.state === "changes_requested" ? "Changes requested" : x.approved ? "Approved" : null;
         if (!verdict) continue;
         events.push({ ...base, id: `bb:${ctx.connectionId}:rv:${repo}#${p.id}:${idOf(x.user)}:${x.participated_on}`, type: "pr.review", at: x.participated_on!, url: p.links.html.href, author: x.user.display_name, self: isMe(x.user), pr, body: verdict });
+      }
+      // Merge conflicts show up as diffstat entries with a "merge conflict" status (checked for your PRs).
+      if (isMe(p.author)) {
+        const diff = (await this.http.get<Page<{ status: string; new?: { path: string } | null; old?: { path: string } | null }>>(`${r}/pullrequests/${p.id}/diffstat?pagelen=100`)).values;
+        const conflicted = diff.filter((d) => /conflict/i.test(d.status)).map((d) => d.new?.path ?? d.old?.path).filter(Boolean);
+        if (conflicted.length)
+          events.push({ ...base, id: `bb:${ctx.connectionId}:conflict:${repo}#${p.id}:${detail.source.commit?.hash ?? p.updated_on}`, type: "pr.conflict", at: p.updated_on, url: p.links.html.href, pr, body: `Conflicts with ${detail.destination?.branch.name ?? "the target branch"} in ${conflicted.slice(0, 5).join(", ")}${conflicted.length > 5 ? "…" : ""}` });
       }
       const comments = (await this.http.get<Page<BbComment>>(`${r}/pullrequests/${p.id}/comments?pagelen=50&sort=-created_on`)).values;
       for (const c of comments) {
@@ -119,15 +127,33 @@ export class BitbucketCloudHost implements GitHost {
         at: pl.completed_on!,
         url: `${this.web}/${repo}/pipelines/results/${pl.build_number}`,
         pr: n ? prs.get(n) : undefined,
-        ci: { name: `Pipeline #${pl.build_number}${pl.target?.selector?.pattern ? ` (${pl.target.selector.pattern})` : ""}`, branch, result: result.toLowerCase() },
+        ci: { name: `Pipeline #${pl.build_number}${pl.target?.selector?.pattern ? ` (${pl.target.selector.pattern})` : ""}`, branch, result: result.toLowerCase(), runId: pl.uuid },
       });
     }
     return events;
+  }
+
+  async failureLog(repo: string, ev: RemoteEvent): Promise<FailureLog | undefined> {
+    const uuid = ev.ci?.runId;
+    if (!uuid || !/^\{?[0-9a-f-]{36}\}?$/i.test(uuid)) return undefined;
+    const r = `${this.base}/repositories/${repo}/pipelines/${encodeURIComponent(uuid)}`;
+    const steps = (await this.http.get<Page<{ uuid: string; name?: string; state?: { result?: { name?: string } } }>>(`${r}/steps/?pagelen=50`)).values;
+    const failed = steps.filter((s) => FAILED.has(s.state?.result?.name ?? ""));
+    if (!failed.length) return undefined;
+    const logs: string[] = [];
+    for (const s of failed.slice(0, 2)) {
+      try {
+        logs.push(`## ${s.name ?? "step"}\n${tailLog(await this.http.text(`${r}/steps/${encodeURIComponent(s.uuid)}/log`), failed.length > 1 ? 80 : 150)}`);
+      } catch (e) {
+        logs.push(`## ${s.name ?? "step"}\n(log unavailable: ${(e as Error).message})`);
+      }
+    }
+    return { steps: failed.map((s) => s.name ?? "step"), log: logs.join("\n\n") };
   }
 }
 
 /** Seconds between checks that keep a connection within half of Bitbucket's hourly allowance. */
 export function bitbucketInterval(repos: number): number {
-  const perPoll = 2 + 2 * 3; // PR list + pipelines + (detail + comments) for a few updated PRs
+  const perPoll = 2 + 3 * 3; // PR list + pipelines + (detail + diffstat + comments) for a few updated PRs
   return Math.max(60, Math.ceil((repos * perPoll * 3600) / 500));
 }

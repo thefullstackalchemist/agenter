@@ -265,6 +265,15 @@ export class Api {
     if (params.unread) q.set("unread", "1");
     return this.req<{ events: RemoteEvent[]; unread: number }>(`/api/remote-events?${q}`);
   }
+  eventClones(id: string) {
+    return this.req<{ clones: { path: string; remote: string }[]; remembered: string | null }>(`/api/remote-events/${encodeURIComponent(id)}/clones`);
+  }
+  prepareHandoff(id: string, body: { folder: string; isolated: boolean }) {
+    return this.req<{ cwd: string; prompt: string; handoff: NonNullable<RemoteEvent["handoff"]> }>(`/api/remote-events/${encodeURIComponent(id)}/prepare`, { method: "POST", body: JSON.stringify(body) });
+  }
+  pushHandoff(id: string) {
+    return this.req<{ ok: boolean; branch: string; commits: number; prUrl?: string }>(`/api/remote-events/${encodeURIComponent(id)}/push`, { method: "POST" });
+  }
   markRemoteRead(ids: string[] | "all") {
     return this.req<{ unread: number }>("/api/remote-events/read", { method: "POST", body: JSON.stringify(ids === "all" ? { all: true } : { ids }) });
   }

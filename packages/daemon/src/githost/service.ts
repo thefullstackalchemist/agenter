@@ -23,6 +23,8 @@ interface StoredConnection {
   /** Per repo: report things after this time. */
   cursors: Record<string, string>;
   lastPoll?: { at: string; ok: boolean; error?: string };
+  /** Local clone chosen for a repo ("owner/name" → folder), remembered for the next hand-off. */
+  localPaths?: Record<string, string>;
 }
 
 const REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
@@ -82,7 +84,7 @@ export class ConnectionsService {
   }
 
   private info(c: StoredConnection): ConnectionInfo {
-    const { cursors: _c, email: _e, ...rest } = c;
+    const { cursors: _c, email: _e, localPaths: _l, ...rest } = c;
     return { ...rest, hasToken: this.secrets.get(this.account(c.id)) !== undefined };
   }
 
@@ -153,7 +155,30 @@ export class ConnectionsService {
     this.broadcast("connections", { connections: this.list() });
   }
 
+  rememberClone(id: string, repo: string, folder: string) {
+    this.update(id, (c) => void (c.localPaths = { ...c.localPaths, [repo]: folder }));
+  }
+
+  rememberedClone(id: string, repo: string): string | undefined {
+    return this.readAll().find((c) => c.id === id)?.localPaths?.[repo];
+  }
+
   // ---- activity feed
+
+  getEvent(id: string): RemoteEvent | undefined {
+    return this.readEvents().find((e) => e.id === id);
+  }
+
+  /** Record (or update) the hand-off of an event to a coding agent. */
+  setHandoff(id: string, handoff: RemoteEvent["handoff"]) {
+    const list = this.readEvents();
+    const e = list.find((x) => x.id === id);
+    if (!e) return;
+    e.handoff = handoff;
+    e.read = true;
+    this.writeEvents(list);
+    this.broadcast("remote.read", { unread: this.unreadCount() });
+  }
 
   private readEvents(): RemoteEvent[] {
     try {
