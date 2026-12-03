@@ -232,6 +232,10 @@ pnpm dev:ui       # Vite dev server proxying /api to the daemon on :47821
 - `forked_from` for `/clear` and fork is a same-folder, 15-minute heuristic.
 - In headless `claude -p` runs, the async `Stop` hook may not be delivered before the process exits. Interactive sessions are unaffected.
 
+## Contributing
+
+Pull requests are welcome; `main` only changes through reviewed PRs. See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
+
 ## License
 
 MIT. Nunito font: SIL Open Font License 1.1.
