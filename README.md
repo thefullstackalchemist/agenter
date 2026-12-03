@@ -20,7 +20,7 @@ Agenters records every **Claude Code** session through hooks into a local SQLite
 
 ## Quickstart
 
-Requires Node 20+ and pnpm 9.
+Requires Node 22+ and pnpm 9.
 
 ```sh
 pnpm install
@@ -209,7 +209,7 @@ macOS is the target today, and Windows comes next. The groundwork is in place:
 - All OS-specific code is confined to `packages/core/src/platform/`.
 - Locations come from `os.homedir()` and `env-paths`, and paths are joined with `path.join`.
 - The hook is a Node script, not a shell script.
-- CI (`.github/workflows/ci.yml`) runs build, typecheck and tests on `macos-latest` and `windows-latest` (Node 20 and 22). Windows jobs are allowed to fail for now.
+- CI (`.github/workflows/ci.yml`) runs build, typecheck and tests on `macos-latest` and `windows-latest` (Node 22 and 24). Windows jobs are allowed to fail for now.
 
 Known Windows gaps:
 

@@ -22,7 +22,7 @@ describe("collectClaudeAccess", () => {
     expect(entries).toEqual(
       expect.arrayContaining([
         { kind: "dir", value: project.replace(/\\/g, "/"), source: "cwd" },
-        { kind: "dir", value: "/shared/libs".replace(/\\/g, "/"), source: "user settings", detail: "additionalDirectories" },
+        { kind: "dir", value: path.resolve(os.homedir(), "/shared/libs").replace(/\\/g, "/"), source: "user settings", detail: "additionalDirectories" },
         { kind: "permission_rule", value: "allow Bash(npm test)", source: "user settings" },
         { kind: "permission_rule", value: "deny Read(./.env)", source: "project settings" },
         { kind: "env", value: "OPENAI_API_KEY", source: "user settings" },
