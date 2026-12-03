@@ -10,6 +10,8 @@ import { GitHubHost } from "../src/githost/github.js";
 import { buildPrompt } from "../src/githost/handoff.js";
 import { tailLog } from "../src/githost/types.js";
 
+// Windows git converts line endings on checkout; compare file contents with LF.
+const readLf = (file: string) => fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 const run = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim();
 
 describe("git helpers", () => {
@@ -52,7 +54,7 @@ describe("git helpers", () => {
     const wt = await addWorktree({ clone, remote: "origin", branch: "feat/x", base: "main", root: path.join(root, "wts"), label: "fix-ci-feat/x" });
     expect(wt.onRemote).toBe(true);
     expect(wt.localBranch).toMatch(/^agenters\/fix-ci-feat-x-[0-9a-f]{6}$/);
-    expect(fs.readFileSync(path.join(wt.path, "a.txt"), "utf8")).toBe("two\n");
+    expect(readLf(path.join(wt.path, "a.txt"))).toBe("two\n");
     expect(fs.existsSync(path.join(clone, "dirty.txt"))).toBe(true); // the user's checkout is untouched
     expect(run(clone, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
 

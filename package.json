@@ -5,7 +5,7 @@
   "description": "Open-source control plane for AI coding agent sessions",
   "license": "MIT",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=22" },
   "packageManager": "pnpm@9.15.9",
   "scripts": {
     "build": "pnpm -r --filter !@agenters/desktop build",
