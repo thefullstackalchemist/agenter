@@ -354,6 +354,10 @@ export class Api {
   events(id: string, includeSubagents: boolean) {
     return this.req<{ events: AgentEvent[] }>(`/api/sessions/${encodeURIComponent(id)}/events?includeSubagents=${includeSubagents ? 1 : 0}`).then((r) => r.events);
   }
+  /** Remove a chat from Agenters (the agent's own history files are kept). */
+  deleteSession(id: string) {
+    return this.req<{ ok: boolean; removed: number }>(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
   rename(id: string, name: string) {
     return this.req<{ session: Session }>(`/api/sessions/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) });
   }

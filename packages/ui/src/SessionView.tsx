@@ -55,6 +55,25 @@ export function SessionView({ api, id, tick, onChanged }: { api: Api; id: string
           <button className="ghost info-toggle" onClick={() => setShowInfo(!showInfo)} aria-expanded={showInfo}>
             {showInfo ? "Hide details" : "Details"}
           </button>
+          {s.kind === "session" && (
+            <button
+              className="ghost danger"
+              title="Remove this chat from Agenters"
+              onClick={async () => {
+                const label = s.name ?? "this chat";
+                if (!confirm(`Delete “${label}” from Agenters?\n\nIts timeline and subagents are removed from Agenters. ${agents.get(s.agent)?.displayName ?? "The agent"}'s own history files are not touched, and the chat won't be re-imported. If you open it again in a terminal, it comes back.`)) return;
+                try {
+                  await api.deleteSession(s.id);
+                  onChanged();
+                  go.home();
+                } catch (e) {
+                  alert((e as Error).message);
+                }
+              }}
+            >
+              Delete
+            </button>
+          )}
         </div>
         <div className="subline mono">
           {agents.get(s.agent)?.displayName ?? s.agent} · {shortPath(s.cwd)}

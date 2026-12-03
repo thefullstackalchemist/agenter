@@ -38,3 +38,27 @@ describe("API: agents and session activity", () => {
     expect(active.map((s) => s.id)).toEqual(["fake:x1"]);
   });
 });
+
+describe("API: deleting a chat", () => {
+  it("removes it with its subagents and events, keeps it from being re-imported, and revives it on new use", async () => {
+    const store = new Store(":memory:");
+    const now = new Date().toISOString();
+    store.upsertHistorySession({ id: "a:s1", agent: "a", externalId: "s1", cwd: "/tmp/x", startedAt: now, lastSeen: now });
+    store.logEvent("a:s1", "note", "hello", {});
+    daemon = createDaemon({ store, config: structuredClone(config), adapters: new Map(), log: () => {}, syncHistory: false, usagePollMs: 0, connectionsTickMs: 0 });
+    const base = `http://127.0.0.1:${await daemon.listen(0)}`;
+    const r = await fetch(`${base}/api/sessions/a:s1`, { method: "DELETE", headers: auth });
+    expect(await r.json()).toEqual({ ok: true, removed: 1 });
+    expect(store.getSession("a:s1")).toBeUndefined();
+    expect(store.search("hello")).toEqual([]);
+    // History sync finds it again on disk: stays deleted.
+    expect(store.upsertHistorySession({ id: "a:s1", agent: "a", externalId: "s1", cwd: "/tmp/x", startedAt: now, lastSeen: now })).toBe(false);
+    expect(store.getSession("a:s1")).toBeUndefined();
+    // Stray hook events stay dropped; a new prompt brings it back.
+    const ev = (type: string) => ({ agent: "a", sessionId: "a:s1", externalSessionId: "s1", type, ts: now, summary: "x", payload: {}, cwd: "/tmp/x", session: { kind: "session" as const } });
+    expect(store.ingest(ev("tool.post") as never)).toBeUndefined();
+    expect(store.ingest(ev("prompt") as never)).toBeDefined();
+    expect(store.getSession("a:s1")).toBeDefined();
+    expect((await fetch(`${base}/api/sessions/nope`, { method: "DELETE", headers: auth })).status).toBe(404);
+  });
+});
