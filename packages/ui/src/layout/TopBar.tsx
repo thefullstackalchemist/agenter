@@ -16,6 +16,11 @@ export function TopBar({ api, route, connected }: { api: Api; route: Route; conn
         <HubLogo />
         <span>Agenters</span>
       </a>
+      <button className="new-chat-btn" title="New chat" aria-label="New chat" onClick={() => go.newChat()}>
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M10 4v12M4 10h12" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+        </svg>
+      </button>
       <form
         className="search"
         role="search"
