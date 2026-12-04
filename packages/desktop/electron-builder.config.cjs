@@ -31,6 +31,15 @@ module.exports = {
     console.log(`  • better-sqlite3 → Electron ${electron} ${Arch[ctx.arch]}`);
     execFileSync("npx", ["prebuild-install", "--runtime", "electron", "--target", electron, "--arch", Arch[ctx.arch], "--force"], { cwd: sqliteDir, stdio: "inherit" });
   },
+  // Without a Developer ID certificate, sign the whole app ad hoc. An unsigned bundle downloaded on another
+  // Mac is reported as "damaged"; signed ad hoc it gets the usual "unidentified developer" prompt instead.
+  // With a certificate, electron-builder signs it properly after this and replaces the ad-hoc signature.
+  afterPack: async (ctx) => {
+    if (ctx.electronPlatformName !== "darwin" || process.env.CSC_LINK) return;
+    const { execFileSync } = require("node:child_process");
+    const app = require("node:path").join(ctx.appOutDir, `${ctx.packager.appInfo.productFilename}.app`);
+    execFileSync("codesign", ["--force", "--deep", "--sign", "-", app], { stdio: "inherit" });
+  },
   asarUnpack: ["**/node_modules/better-sqlite3/**"],
   mac: {
     target: [{ target: "dmg", arch: ["arm64", "x64"] }],

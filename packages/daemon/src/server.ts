@@ -37,7 +37,8 @@ const HISTORY_SYNC_MS = 60_000;
 /** How often to look for agent processes starting or stopping outside Agenters, while a client listens. */
 const LIVE_WATCH_MS = 5_000;
 
-export const VERSION = "0.2.0";
+export { VERSION } from "./version.js";
+import { VERSION } from "./version.js";
 
 export interface DaemonOptions {
   store: Store;

@@ -4,11 +4,12 @@
  * Spec: https://modelcontextprotocol.io/specification (2025-06-18).
  */
 import { spawn } from "node:child_process";
+import { VERSION } from "../version.js";
 import type { McpServerSpec } from "./kits.js";
 import type { RawTool } from "./safety.js";
 
 const PROTOCOL = "2025-06-18";
-const CLIENT = { name: "agenters", version: "0.2.0" };
+const CLIENT = { name: "agenters", version: VERSION };
 
 export interface ProbeResult {
   ok: boolean;
