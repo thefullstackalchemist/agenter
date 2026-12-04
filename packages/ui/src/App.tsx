@@ -4,7 +4,6 @@ import { SessionList } from "./SessionList";
 import { SessionView } from "./SessionView";
 import { SearchView } from "./SearchView";
 import { ThemeSwitch } from "./ThemeSwitch";
-import { ProjectsBar } from "./ProjectsBar";
 import { AgentTabs } from "./AgentTabs";
 import { NewChat } from "./NewChat";
 import { UsageMeters } from "./UsageMeter";
@@ -48,18 +47,8 @@ export const go = {
   home: () => (location.hash = "/"),
 };
 
-const PROJECT_KEY = "agenters.projects";
 /** The agent tab you picked (null: all agents). */
 const AGENT_KEY = "agenters.agent";
-
-function loadProjects(): string[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(PROJECT_KEY) ?? "[]");
-    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-}
 
 const LIST_MIN = 260;
 const LIST_MAX = 720;
@@ -137,7 +126,6 @@ export function App() {
   const [route, setRoute] = useState<Route>(parseRoute);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProjects, setSelectedProjects] = useState<string[]>(loadProjects);
   const [selectedAgent, setSelectedAgent] = useState<string | null>(() => {
     try {
       return localStorage.getItem(AGENT_KEY);
@@ -187,17 +175,17 @@ export function App() {
   const loadAll = useCallback(() => {
     if (!api) return;
     const agent = selectedAgent ?? undefined;
-    api.sessions({ projects: selectedProjects, agent }).then(
+    api.sessions({ agent }).then(
       (s) => (setSessions(s), setError(null)),
       (e: Error) => setError(e.message),
     );
-    api.projectsByAgent(agent).then((r) => {
+    api.projectsWithAgents().then((r) => {
       setProjects(r.projects);
       setAgentCounts(r.agents);
       // The agent has no chats any more (deleted): back to all agents.
       if (agent && !r.agents.some((a) => a.agent === agent)) chooseAgent(null);
     }, () => {});
-  }, [api, selectedProjects, selectedAgent]);
+  }, [api, selectedAgent]);
   useEffect(loadAll, [loadAll]);
 
   useEffect(() => {
@@ -232,25 +220,6 @@ export function App() {
     return () => window.clearInterval(t);
   }, []);
 
-  // Project pills ask to filter the list to their project.
-  useEffect(() => {
-    const on = (e: Event) => {
-      const dir = (e as CustomEvent<string>).detail;
-      if (dir) chooseProjectsRef.current([dir]);
-    };
-    window.addEventListener("agenters:project", on);
-    return () => window.removeEventListener("agenters:project", on);
-  }, []);
-  const chooseProjectsRef = useRef<(n: string[]) => void>(() => {});
-  const chooseProjects = (next: string[]) => {
-    setSelectedProjects(next);
-    try {
-      localStorage.setItem(PROJECT_KEY, JSON.stringify(next));
-    } catch {
-      /* ignore */
-    }
-  };
-  chooseProjectsRef.current = chooseProjects;
 
 
   if (!api) {
@@ -311,8 +280,6 @@ export function App() {
         </span>
         <ThemeSwitch />
       </header>
-      <AgentTabs counts={agentCounts} selected={selectedAgent} onChange={chooseAgent} />
-      <ProjectsBar projects={projects} selected={selectedProjects} onChange={chooseProjects} />
 
       {error && <div className="banner">Could not reach the daemon: {error}</div>}
       {hooksMissing.length > 0 && (
@@ -326,8 +293,8 @@ export function App() {
           <SessionList
             sessions={sessions}
             selectedId={selectedId}
-            showProject={selectedProjects.length !== 1}
-            preparing={pendingVariants.filter((v) => !selectedProjects.length || selectedProjects.includes(v.project))}
+            tabs={<AgentTabs withChats={agentCounts.map((c) => c.agent)} selected={selectedAgent} onChange={chooseAgent} />}
+            preparing={pendingVariants}
             selectedVariant={route.name === "variant" ? route.id : undefined}
             assistant={<AssistantRow api={api} selected={route.name === "assistant"} />}
           />
@@ -338,7 +305,7 @@ export function App() {
           {route.name === "variant" && <VariantProgress key={route.id} api={api} id={route.id} />}
           {route.name === "assistant" && <AssistantView api={api} />}
           {route.name === "search" && <SearchView api={api} q={route.q} tick={tick} />}
-          {route.name === "new" && <NewChat key={route.cwd ?? ""} api={api} projects={projects} project={route.cwd ?? selectedProjects[0] ?? null} />}
+          {route.name === "new" && <NewChat key={route.cwd ?? ""} api={api} projects={projects} project={route.cwd ?? null} />}
           {route.name === "settings" && <SettingsView api={api} />}
           {route.name === "activity" && <ActivityView api={api} />}
           {route.name === "scouts" && <ScoutsHome api={api} />}

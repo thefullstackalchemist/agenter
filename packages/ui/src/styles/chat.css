@@ -107,8 +107,6 @@
 .msg-images img { max-width: 220px; max-height: 160px; border-radius: 12px; border: 1px solid var(--border); }
 .img-chip { font-size: 12px; font-weight: 700; color: var(--muted); background: var(--surface-2); border-radius: 8px; padding: 3px 8px; }
 
-.project .check { font-size: 12px; margin-right: -2px; }
-.project.clear { border-style: dashed; }
 
 /* markdown tables, rules, long inline code */
 .md code { overflow-wrap: anywhere; word-break: break-word; }

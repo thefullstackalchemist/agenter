@@ -211,9 +211,9 @@ export class Api {
   projects() {
     return this.req<{ projects: Project[] }>("/api/projects").then((r) => r.projects);
   }
-  /** Projects with one agent's chats (all agents' when none), and how many chats each agent has. */
-  projectsByAgent(agent?: string) {
-    return this.req<{ projects: Project[]; agents: { agent: string; sessions: number }[] }>(`/api/projects${agent ? `?agent=${encodeURIComponent(agent)}` : ""}`);
+  /** Projects, and how many chats each agent has. */
+  projectsWithAgents() {
+    return this.req<{ projects: Project[]; agents: { agent: string; sessions: number }[] }>("/api/projects");
   }
   transcript(id: string) {
     return this.req<{ messages: ChatMessage[] | null }>(`/api/sessions/${encodeURIComponent(id)}/transcript`).then((r) => r.messages);

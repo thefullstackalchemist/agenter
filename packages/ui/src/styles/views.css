@@ -25,7 +25,6 @@
 .new-chat-composer .composer { width: 100%; margin-top: 16px; }
 
 @media (max-width: 760px) {
-  .projects { padding: 8px 16px; }
   .detail-head.compact { padding: 12px 16px 0; }
   .tab-body { padding: 14px 16px 40px; }
   .chat-scroll { padding: 14px 16px 10px; }

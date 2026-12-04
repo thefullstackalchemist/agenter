@@ -385,14 +385,13 @@ export class Store {
   }
 
   /** Projects with session counts, most recently active first. */
-  /** Projects with their chat counts; only one agent's chats when `agent` is given. */
-  listProjects(agent?: string): { project_dir: string; sessions: number; last_seen: string }[] {
+  listProjects(): { project_dir: string; sessions: number; last_seen: string }[] {
     return this.db
       .prepare(
         `SELECT project_dir, COUNT(*) AS sessions, MAX(last_seen) AS last_seen FROM sessions
-         WHERE kind = 'session' AND project_dir IS NOT NULL ${agent ? "AND agent = ?" : ""} GROUP BY project_dir ORDER BY last_seen DESC`,
+         WHERE kind = 'session' AND project_dir IS NOT NULL GROUP BY project_dir ORDER BY last_seen DESC`,
       )
-      .all(...(agent ? [agent] : [])) as { project_dir: string; sessions: number; last_seen: string }[];
+      .all() as { project_dir: string; sessions: number; last_seen: string }[];
   }
 
   /** How many chats each agent has. */
