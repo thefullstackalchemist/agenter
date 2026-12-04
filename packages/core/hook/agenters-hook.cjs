@@ -13,7 +13,9 @@ const path = require("path");
 const os = require("os");
 const http = require("http");
 
-const agent = process.argv[2] || "claude-code";
+// Cursor's CLI (Grok Build) also runs Claude Code's hooks, and sets GROK_SESSION_ID on every hook it runs:
+// its events belong to Cursor, not to Claude Code.
+const agent = process.env.GROK_SESSION_ID ? "cursor" : process.argv[2] || "claude-code";
 const home = process.env.AGENTERS_HOME || path.join(os.homedir(), ".agenters");
 let finished = false;
 

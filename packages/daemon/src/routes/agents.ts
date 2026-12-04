@@ -10,7 +10,7 @@ export function describeAgent(a: AgentAdapter, ctx: DaemonContext) {
     displayName: a.displayName,
     brand: { ...fallbackBrand(a.id, a.displayName), ...a.brand },
     capabilities: { hooks: !!a.hooks, access: !!a.access, history: !!a.history, live: !!a.live, chat: !!a.chat, context: !!a.context, usage: !!a.usage },
-    hooksInstalled: a.hooks?.isInstalled() ?? null,
+    hooksInstalled: a.hooks && (a.hooks.present?.() ?? true) ? a.hooks.isInstalled() : null,
     chat: a.chat?.available() ?? null,
     commands: reported ?? null,
     commandCatalog: a.chat?.commands ?? null,
