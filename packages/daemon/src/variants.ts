@@ -1,0 +1,228 @@
+/**
+ * Variants: parallel branches of a project, each in a perishable copy of the project folder.
+ *
+ * Branching out clones the project folder (instant on APFS), resets the copy to a clean tree (dependencies
+ * and .env stay, being ignored files), and creates the branch there. Chats in the copy are listed under the
+ * original project. Converging brings the branch's commits into the original repo (fast-forward only),
+ * optionally pushes it, and deletes the copy. A converged variant's chat can continue: reopening makes a
+ * new copy on that branch and the chat resumes there.
+ */
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { findGitRoot, platform, readJson, toStoredPath, writeJson, type VariantInfo } from "@agenters/core";
+import { git, isSafeBranch, slugify, protectedBranches, pushHead, pushRemote } from "./githost/git.js";
+import { HttpError } from "./http.js";
+
+const stamp = (d: Date) => d.toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
+
+export class VariantService {
+  constructor(
+    private file: string,
+    private root: () => string,
+    private broadcast: (type: string, data: unknown) => void,
+    private log: (msg: string) => void,
+  ) {}
+
+  private readAll(): VariantInfo[] {
+    return readJson<VariantInfo[]>(this.file, []);
+  }
+
+  private writeAll(list: VariantInfo[]) {
+    writeJson(this.file, list);
+  }
+
+  private save(v: VariantInfo) {
+    const list = this.readAll();
+    const i = list.findIndex((x) => x.id === v.id);
+    if (i >= 0) list[i] = v;
+    else list.unshift(v);
+    this.writeAll(list);
+    this.broadcast("variants", { variant: v });
+  }
+
+  list(project?: string): VariantInfo[] {
+    const p = project && toStoredPath(project);
+    return this.readAll().filter((v) => !p || v.project === p);
+  }
+
+  get(id: string): VariantInfo | undefined {
+    return this.readAll().find((v) => v.id === id);
+  }
+
+  /**
+   * The variant a folder belongs to (any past copy too, so old chats keep their project). Includes the
+   * paths of earlier copies of a reopened variant.
+   */
+  forPath(cwd: string | undefined): VariantInfo | undefined {
+    if (!cwd) return undefined;
+    const c = toStoredPath(cwd);
+    return this.readAll().find((v) => [v.path, ...(v.pastPaths ?? [])].some((p) => c === p || c.startsWith(`${p}/`)));
+  }
+
+  /** Is this path one of ours, inside the variants folder? Guards every deletion. */
+  private owned(p: string): boolean {
+    const root = toStoredPath(path.resolve(this.root()));
+    const real = toStoredPath(path.resolve(p));
+    return real.startsWith(`${root}/`) && real.length > root.length + 1 && this.readAll().some((v) => v.path === real);
+  }
+
+  async state(v: VariantInfo): Promise<NonNullable<VariantInfo["state"]>> {
+    if (!fs.existsSync(path.join(v.path, ".git"))) return { exists: false, dirty: [], ahead: 0 };
+    const dirty = (await git(v.path, ["status", "--porcelain"], 15_000)).split("\n").filter(Boolean).map((l) => l.slice(3));
+    const ahead = Number(await git(v.path, ["rev-list", "--count", `${v.baseSha}..HEAD`], 10_000).catch(() => "0"));
+    return { exists: true, dirty, ahead };
+  }
+
+  async withState(v: VariantInfo): Promise<VariantInfo> {
+    return { ...v, state: await this.state(v).catch(() => ({ exists: fs.existsSync(v.path), dirty: [], ahead: 0 })) };
+  }
+
+  /** Copy the project and get the copy onto `branch`: new from the current commit (or the remote default), or an existing one. */
+  private async materialize(project: string, branch: string, opts: { start?: "head" | "default"; existing?: boolean }): Promise<{ dir: string; baseSha: string; from?: string }> {
+    const root = this.root();
+    fs.mkdirSync(root, { recursive: true });
+    let dir = path.join(root, `${path.basename(project)}-${stamp(new Date())}-${slugify(branch, 40)}`);
+    if (fs.existsSync(dir)) dir += `-${crypto.randomBytes(2).toString("hex")}`;
+    const from = await git(project, ["rev-parse", "--abbrev-ref", "HEAD"], 5000).catch(() => undefined);
+    await platform.cloneDir(project, dir);
+    try {
+      // A clean tree: drop the uncommitted changes that came along. Ignored files (node_modules, .env) stay.
+      await git(dir, ["reset", "--hard", "--quiet"]);
+      await git(dir, ["clean", "-fd", "--quiet"]);
+      const remote = (await pushRemote(dir).catch(() => undefined))?.name;
+      if (opts.existing) {
+        const local = await git(dir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], 5000).then(() => true, () => false);
+        if (!local && remote) await git(dir, ["fetch", "--no-tags", remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`]);
+        await git(dir, local ? ["switch", "--quiet", branch] : ["switch", "--quiet", "-c", branch, "--track", `${remote}/${branch}`]);
+      } else {
+        let start = "HEAD";
+        if (opts.start === "default" && remote) {
+          await git(dir, ["fetch", "--no-tags", remote]);
+          start = (await git(dir, ["symbolic-ref", "--short", `refs/remotes/${remote}/HEAD`], 5000).catch(() => `${remote}/main`)).trim();
+        }
+        await git(dir, ["switch", "--quiet", "-c", branch, start]);
+      }
+      return { dir: toStoredPath(dir), baseSha: await git(dir, ["rev-parse", "HEAD"], 5000), from: from === "HEAD" ? undefined : from };
+    } catch (e) {
+      platform.removeDir(dir);
+      throw e;
+    }
+  }
+
+  async create(b: { project?: unknown; branch?: unknown; start?: unknown; existing?: unknown }): Promise<VariantInfo> {
+    const project = typeof b.project === "string" ? b.project : "";
+    const root = project && findGitRoot(project);
+    if (!root) throw new HttpError(400, "Variants need a git repository: pick a project folder inside one.");
+    if (fs.statSync(path.join(root, ".git")).isFile()) throw new HttpError(400, "This folder is a git worktree; make variants from the main checkout.");
+    const branch = typeof b.branch === "string" ? b.branch.trim() : "";
+    if (!isSafeBranch(branch)) throw new HttpError(400, "Pick a branch name: letters, digits, '.', '_', '-' and '/'.");
+    const existing = b.existing === true;
+    if (!existing) {
+      const taken = await git(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], 5000).then(() => true, () => false);
+      if (taken) throw new HttpError(409, `Branch ${branch} already exists. Pick another name, or open it as an existing branch.`);
+    }
+    if ((await protectedBranches(root, "origin").catch(() => new Set(["main", "master"]))).has(branch) && !existing)
+      throw new HttpError(400, `${branch} is a protected branch; variants work on their own branch.`);
+    let m;
+    try {
+      m = await this.materialize(root, branch, { start: b.start === "default" ? "default" : "head", existing });
+    } catch (e) {
+      throw new HttpError(400, `Couldn't make the variant: ${(e as Error).message}`);
+    }
+    const v: VariantInfo = { id: crypto.randomBytes(5).toString("hex"), project: toStoredPath(root), path: m.dir, branch, from: m.from, baseSha: m.baseSha, createdAt: new Date().toISOString(), status: "active" };
+    this.save(v);
+    this.log(`variant ${v.id}: ${branch} at ${v.path}`);
+    return v;
+  }
+
+  /**
+   * Bring the branch into the original repo (fast-forward only), optionally push it, then delete the copy.
+   * Refuses while the copy has uncommitted changes.
+   */
+  async converge(id: string, opts: { push?: boolean }): Promise<VariantInfo> {
+    const v = this.get(id);
+    if (!v) throw new HttpError(404, "no such variant");
+    if (v.status !== "active") throw new HttpError(409, `This variant was already ${v.status}.`);
+    const st = await this.state(v);
+    if (!st.exists) throw new HttpError(409, "The variant's copy is gone.");
+    if (st.dirty.length) throw new HttpError(409, `The variant has uncommitted changes (${st.dirty.slice(0, 5).join(", ")}${st.dirty.length > 5 ? "…" : ""}). Ask the agent to commit them, or discard.`);
+    let pushedTo: string | undefined;
+    if (opts.push) {
+      const remote = (await pushRemote(v.path))?.name;
+      if (!remote) throw new HttpError(400, "The repository has no remote to push to.");
+      if ((await protectedBranches(v.path, remote)).has(v.branch)) throw new HttpError(400, `Agenters never pushes to ${v.branch}.`);
+      try {
+        await pushHead(v.path, remote, v.branch);
+      } catch (e) {
+        throw new HttpError(400, `Push failed: ${(e as Error).message}`);
+      }
+      pushedTo = `${remote}/${v.branch}`;
+    }
+    if (st.ahead > 0) {
+      const current = await git(v.project, ["rev-parse", "--abbrev-ref", "HEAD"], 5000).catch(() => "");
+      try {
+        if (current === v.branch) {
+          // The project has this branch checked out: fast-forward it, only if its tree is clean.
+          const dirty = (await git(v.project, ["status", "--porcelain", "--untracked-files=no"], 15_000)).trim();
+          if (dirty) throw new Error(`your checkout is on ${v.branch} with uncommitted changes`);
+          await git(v.project, ["pull", "--ff-only", "--no-rebase", "--quiet", v.path, v.branch]);
+        } else await git(v.project, ["fetch", "--no-tags", "--quiet", v.path, `refs/heads/${v.branch}:refs/heads/${v.branch}`]);
+      } catch (e) {
+        throw new HttpError(409, `Couldn't bring ${v.branch} into ${v.project}: ${(e as Error).message}. The variant is kept.${pushedTo ? ` (It was pushed to ${pushedTo}.)` : ""}`);
+      }
+    }
+    const done: VariantInfo = { ...v, status: "converged", closedAt: new Date().toISOString(), pushedTo };
+    this.save(done);
+    this.removeCopy(done);
+    return done;
+  }
+
+  /** Delete the copy without bringing anything back. Needs `force` when it holds commits or changes. */
+  async discard(id: string, force: boolean): Promise<VariantInfo> {
+    const v = this.get(id);
+    if (!v) throw new HttpError(404, "no such variant");
+    if (v.status !== "active") throw new HttpError(409, `This variant was already ${v.status}.`);
+    const st = await this.state(v).catch(() => ({ exists: false, dirty: [], ahead: 0 }));
+    if (!force && (st.ahead > 0 || st.dirty.length)) throw new HttpError(409, `The variant has ${st.ahead} commit(s) and ${st.dirty.length} changed file(s) that would be lost.`);
+    const done: VariantInfo = { ...v, status: "discarded", closedAt: new Date().toISOString() };
+    this.save(done);
+    this.removeCopy(done);
+    return done;
+  }
+
+  /** For continuing a chat whose copy is gone: a new copy on the variant's branch. */
+  async reopen(id: string): Promise<VariantInfo> {
+    const v = this.get(id);
+    if (!v) throw new HttpError(404, "no such variant");
+    if (v.status === "active" && fs.existsSync(v.path)) return v;
+    if (!fs.existsSync(v.project)) throw new HttpError(400, `The project folder is gone: ${v.project}`);
+    const hasBranch = await git(v.project, ["rev-parse", "--verify", "--quiet", `refs/heads/${v.branch}`], 5000).then(() => true, () => false);
+    if (!hasBranch && v.status === "discarded") throw new HttpError(409, `This variant was discarded and ${v.branch} doesn't exist in the project.`);
+    let m;
+    try {
+      m = await this.materialize(v.project, v.branch, { existing: hasBranch, start: "head" });
+    } catch (e) {
+      throw new HttpError(400, `Couldn't reopen the variant: ${(e as Error).message}`);
+    }
+    const past = [...(v.pastPaths ?? []), v.path];
+    const next = { ...v, path: m.dir, baseSha: m.baseSha, status: "active" as const, closedAt: undefined, pastPaths: past };
+    this.save(next);
+    this.log(`variant ${v.id}: reopened at ${next.path}`);
+    return next;
+  }
+
+  /** Delete a closed variant's copy. The work is already saved, so a failure is logged, not thrown. */
+  private removeCopy(v: VariantInfo) {
+    try {
+      this.remove(v.path);
+    } catch (e) {
+      this.log(`variant ${v.id}: couldn't delete the copy at ${v.path}: ${(e as Error).message}`);
+    }
+  }
+
+  private remove(dir: string) {
+    if (!this.owned(dir)) throw new HttpError(500, `Refusing to delete ${dir}: it isn't a variant folder.`);
+    platform.removeDir(dir);
+  }
+}

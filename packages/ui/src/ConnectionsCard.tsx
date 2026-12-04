@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { RepoPatrols } from "./RepoPatrols";
 import type { Api, ConnectionInfo, GitHostKind, GitHostKindInfo, RepoRef } from "./api";
 import { timeAgo } from "./format";
 
@@ -8,6 +9,7 @@ export function ConnectionsCard({ api }: { api: Api }) {
   const [hosts, setHosts] = useState<GitHostKindInfo[]>([]);
   const [adding, setAdding] = useState<GitHostKind | null>(null);
   const [picking, setPicking] = useState<string | null>(null);
+  const [patrolling, setPatrolling] = useState<string | null>(null);
   const load = useCallback(() => api.connections().then((r) => (setList(r.connections), setHosts(r.hosts)), () => setList([])), [api]);
   useEffect(() => {
     void load();
@@ -24,6 +26,8 @@ export function ConnectionsCard({ api }: { api: Api }) {
       {list?.map((c) =>
         picking === c.id ? (
           <RepoPicker key={c.id} api={api} c={c} onDone={() => setPicking(null)} />
+        ) : patrolling === c.id ? (
+          <RepoPatrols key={c.id} api={api} c={c} onDone={() => setPatrolling(null)} />
         ) : (
           <div className="conn-row" key={c.id}>
             <div className="conn-text">
@@ -38,6 +42,9 @@ export function ConnectionsCard({ api }: { api: Api }) {
               {!c.hasToken && <small className="error-text">The token is missing; connect again.</small>}
             </div>
             <button onClick={() => setPicking(c.id)}>Repos</button>
+            <button onClick={() => setPatrolling(c.id)} disabled={!c.repos.length} title="Let an agent fix failed pipelines, comments and conflicts on your PRs, per repo">
+              Auto-fix{Object.values(c.patrols ?? {}).filter((p) => p.enabled).length ? ` (${Object.values(c.patrols ?? {}).filter((p) => p.enabled).length})` : ""}
+            </button>
             <button onClick={() => void api.pollConnection(c.id)} disabled={!c.repos.length}>
               Check now
             </button>

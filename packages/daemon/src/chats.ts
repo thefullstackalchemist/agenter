@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import { projectDirFor } from "./services/projects.js";
+import { readGitBranch } from "@agenters/core";
 import type { AgentAdapter, ApprovalDecision, ChatAttachment, ChatRun, ChatStreamEvent, Store } from "@agenters/core";
 import type { ApprovalAnswer, ApprovalSubject } from "./approvals.js";
 
@@ -47,6 +49,11 @@ export class ChatManager {
     return new Set([...this.byKey.values()].map((a) => a.run.pid).filter((p): p is number => !!p));
   }
 
+  /** The session a run belongs to, once the agent has reported it. */
+  sessionOf(runKey: string): string | undefined {
+    return this.byKey.get(runKey)?.rowId;
+  }
+
   find(rowId: string): Active | undefined {
     return [...this.byKey.values()].find((a) => a.rowId === rowId);
   }
@@ -56,11 +63,15 @@ export class ChatManager {
     return { active: !!a, busy: !!a?.busy };
   }
 
-  /** Send to an existing run, or start one (resuming `resumeExternalId` when given). Returns the run key. */
-  send(opts: { agent: string; text: string; attachments?: ChatAttachment[]; cwd: string; rowId?: string; resumeExternalId?: string }): string {
+  /**
+   * Send to an existing run, or start one (resuming `resumeExternalId` when given). Returns the run key.
+   * `allowTools` are approved without asking for this run (automation: file edits inside a variant copy).
+   */
+  send(opts: { agent: string; text: string; attachments?: ChatAttachment[]; cwd: string; rowId?: string; resumeExternalId?: string; allowTools?: string[] }): string {
     const sent = { type: "user_sent", text: opts.text, images: opts.attachments?.length ?? 0 };
     const existing = opts.rowId ? this.find(opts.rowId) : undefined;
     if (existing) {
+      for (const t of opts.allowTools ?? []) existing.allowTools.add(t);
       existing.busy = true;
       existing.lastActivity = Date.now();
       existing.run.send(opts.text, opts.attachments);
@@ -72,7 +83,7 @@ export class ChatManager {
     const avail = adapter.chat.available();
     if (!avail.ok) throw new Error(avail.reason);
     const run = adapter.chat.start({ cwd: opts.cwd, resumeSessionId: opts.resumeExternalId, prompt: opts.text, attachments: opts.attachments });
-    const active: Active = { runKey: crypto.randomUUID(), agent: opts.agent, rowId: opts.rowId, run, busy: true, lastActivity: Date.now(), abort: new AbortController(), allowTools: new Set(), allowAll: false };
+    const active: Active = { runKey: crypto.randomUUID(), agent: opts.agent, rowId: opts.rowId, run, busy: true, lastActivity: Date.now(), abort: new AbortController(), allowTools: new Set(opts.allowTools), allowAll: false };
     this.byKey.set(active.runKey, active);
     this.broadcast("chat", { runKey: active.runKey, sessionId: active.rowId, event: sent });
     run.on((ev) => this.onEvent(active, ev));
@@ -93,6 +104,16 @@ export class ChatManager {
     return true;
   }
 
+  /** Close a run and forget it right away, so the next message starts a fresh one (e.g. in a new folder). */
+  release(rowId: string): boolean {
+    const a = this.find(rowId);
+    if (!a) return false;
+    a.abort.abort();
+    a.run.close();
+    this.byKey.delete(a.runKey);
+    return true;
+  }
+
   closeAll(): void {
     clearInterval(this.timer);
     for (const a of this.byKey.values()) a.run.close();
@@ -105,7 +126,7 @@ export class ChatManager {
       a.rowId = `${a.agent}:${ev.sessionId}`;
       const now = new Date().toISOString();
       // Create the row right away so the UI can open it before the first hook event lands.
-      this.store.upsertHistorySession({ id: a.rowId, agent: a.agent, externalId: ev.sessionId, cwd: ev.cwd, startedAt: now, lastSeen: now, origin: "agenters" });
+      this.store.upsertHistorySession({ id: a.rowId, agent: a.agent, externalId: ev.sessionId, cwd: ev.cwd, projectDir: projectDirFor(ev.cwd), gitBranch: readGitBranch(ev.cwd), startedAt: now, lastSeen: now, origin: "agenters" });
       this.broadcast("session", this.store.getSession(a.rowId));
     }
     if (ev.type === "permission") void this.onPermission(a, ev);

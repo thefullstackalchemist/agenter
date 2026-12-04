@@ -5,7 +5,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import type { AgentAdapter, ChatMessage, ChatRun, ChatStreamEvent } from "@agenters/core";
+import { platform, type AgentAdapter, type ChatMessage, type ChatRun, type ChatStreamEvent } from "@agenters/core";
 import { HttpError } from "../http.js";
 import { kitById, type McpServerSpec } from "./kits.js";
 import { scrub } from "./probe.js";
@@ -100,7 +100,7 @@ export class ScoutManager {
     if (spec) {
       fs.mkdirSync(this.runDir, { recursive: true, mode: 0o700 });
       mcpFile = path.join(this.runDir, `scout-${convId}.json`);
-      fs.writeFileSync(mcpFile, JSON.stringify(mcpConfig(spec)), { mode: 0o600 });
+      fs.writeFileSync(mcpFile, JSON.stringify(mcpConfig(spec)), { mode: platform.privateFileMode() });
     }
     const instructions = [SCOUT_PREAMBLE, `## ${kit.name} scout`, scout.instructions.trim() || kit.instructions].join("\n\n");
     let run: ChatRun;
@@ -149,8 +149,7 @@ export class ScoutManager {
       const text = scrub([...entry.turnText.values()].join("\n\n"), entry.secrets);
       entry.turnText.clear();
       const waiters = entry.waiters.splice(0);
-      const failed = (ev as { ok?: boolean; error?: string }).ok === false;
-      for (const w of waiters) failed ? w.reject(new Error((ev as { error?: string }).error ?? "the scout's turn failed")) : w.resolve(text);
+      for (const w of waiters) ev.ok ? w.resolve(text) : w.reject(new Error(ev.error ?? "the scout's turn failed"));
     }
     if (ev.type === "permission") {
       // Never reached with --permission-prompts none, but if an adapter asks anyway the answer is always no.

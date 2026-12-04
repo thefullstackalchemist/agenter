@@ -26,6 +26,8 @@ export interface AgentersConfig {
   /** Extra agent plug-ins: npm module names or absolute paths to modules default-exporting an AgentAdapter. */
   plugins?: string[];
   provider?: ProviderConfig;
+  /** Where variants (perishable project copies) are made. Default: ~/.agenters/variants. */
+  variantsRoot?: string;
 }
 
 export const DEFAULT_PORT = 47821;
@@ -54,6 +56,7 @@ export function loadConfig(file = agentersPaths().configFile): AgentersConfig | 
       },
       plugins: Array.isArray(raw.plugins) ? raw.plugins.filter((p): p is string => typeof p === "string") : undefined,
       provider: parseProvider(raw.provider),
+      variantsRoot: typeof raw.variantsRoot === "string" && path.isAbsolute(raw.variantsRoot) ? raw.variantsRoot : undefined,
     };
   } catch {
     return undefined;

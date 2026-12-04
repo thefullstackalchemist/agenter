@@ -101,6 +101,7 @@ export function ActivityView({ api }: { api: Api }) {
                 Open on {e.host === "github" ? "GitHub" : "Bitbucket"} →
               </a>
               <HandoffActions api={api} e={e} />
+              {e.autoSkipped && !e.handoff && <small className="muted act-skipped">Not auto-fixed: {e.autoSkipped}.</small>}
             </li>
           ))}
         </ul>

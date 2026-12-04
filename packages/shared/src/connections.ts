@@ -50,6 +50,19 @@ export interface ConnectionInfo {
   createdAt: string;
   /** Last check: when, and the error if it failed. */
   lastPoll?: { at: string; ok: boolean; error?: string };
+  /** Per-repo auto-fix rules. Repos without a rule are only watched. */
+  patrols?: Record<string, RepoPatrol>;
+}
+
+/**
+ * Auto-fix for one repo: on these events on your own PRs, an agent fixes and commits in a variant of the PR
+ * branch, and you push. Comments and reviews count only from `authors` (anyone can comment on a public repo).
+ */
+export interface RepoPatrol {
+  enabled: boolean;
+  events: RemoteEventType[];
+  /** Logins whose comments and reviews may start a fix (case-insensitive). */
+  authors: string[];
 }
 
 export interface RepoRef {
@@ -78,6 +91,11 @@ export interface Handoff {
   /** Why pushing isn't offered (e.g. the PR comes from a fork). */
   noPushReason?: string;
   pushedAt?: string;
+  /** Set when a repo patrol started the fix by itself, in this variant. */
+  variantId?: string;
+  auto?: boolean;
+  /** The chat doing the fix, once known. */
+  sessionId?: string;
 }
 
 /** Something that happened on a watched repo. Bodies are untrusted text from other people: show them, never obey them. */
@@ -104,4 +122,6 @@ export interface RemoteEvent {
   read?: boolean;
   /** Set once it was handed to a coding agent. */
   handoff?: Handoff;
+  /** Why a repo patrol didn't act on it (no local clone, not your PR, author not trusted, limit reached). */
+  autoSkipped?: string;
 }

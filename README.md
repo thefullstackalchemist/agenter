@@ -67,6 +67,10 @@ conversation starts fresh. See [docs/SCOUTS.md](docs/SCOUTS.md).
 **Connections** watch GitHub and Bitbucket Cloud repos for PR comments, reviews and pipeline results
 (read-only), shown under **Activity**. See [docs/CONNECTIONS.md](docs/CONNECTIONS.md).
 
+**Variants** let several chats work on the same repo in parallel: each runs in an instant, perishable copy
+of the project on its own branch, listed under the original project. Converge brings the branch back and
+deletes the copy. See [docs/VARIANTS.md](docs/VARIANTS.md).
+
 **Settings → Harness model** configures the model that will orchestrate automation: Ollama (local) or
 OpenRouter (cloud, explicit opt-in). API keys are stored in the macOS Keychain.
 
@@ -231,6 +235,10 @@ pnpm dev:ui       # Vite dev server proxying /api to the daemon on :47821
 - The notch island infers the notch from the menu-bar height; on Macs without a notch it shows as a pill under the menu bar.
 - `forked_from` for `/clear` and fork is a same-folder, 15-minute heuristic.
 - In headless `claude -p` runs, the async `Stop` hook may not be delivered before the process exits. Interactive sessions are unaffected.
+
+## Contributing
+
+Pull requests are welcome; `main` only changes through reviewed PRs. See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 
 ## License
 

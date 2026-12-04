@@ -3,7 +3,6 @@ import path from "node:path";
 import { ACTIONABLE_EVENTS, agentersPaths, GIT_HOSTS, redactString, type GitHostKind, type Handoff } from "@agenters/core";
 import { addWorktree, commitsAhead, defaultBranch, findClones, git, isSafeBranch, protectedBranches, pushHead, webHost } from "../githost/git.js";
 import { buildPrompt } from "../githost/handoff.js";
-import type { FailureLog } from "../githost/types.js";
 import type { DaemonContext } from "../context.js";
 import { HttpError, jsonBody } from "../http.js";
 import type { Router } from "../router.js";
@@ -46,6 +45,28 @@ export function connectionRoutes(r: Router, ctx: DaemonContext) {
     const c = connections.setRepos(params.id!, b.repos.filter((x): x is string => typeof x === "string"));
     if (!c) throw new HttpError(404, "no such connection");
     return { connection: c };
+  });
+
+  /** A repo's auto-fix rule (null clears it). */
+  r.put("/api/connections/:id/patrols", async ({ req, params }) => {
+    const b = await jsonBody<{ repo?: unknown; rule?: { enabled?: unknown; events?: unknown; authors?: unknown } | null }>(req);
+    const repo = str(b.repo);
+    if (!repo) throw new HttpError(400, "repo required");
+    const rule = b.rule
+      ? {
+          enabled: b.rule.enabled === true,
+          events: (Array.isArray(b.rule.events) ? b.rule.events : []).filter((t): t is (typeof ACTIONABLE_EVENTS)[number] => ACTIONABLE_EVENTS.includes(t)),
+          authors: (Array.isArray(b.rule.authors) ? b.rule.authors : []).filter((a): a is string => typeof a === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(a.trim())).map((a) => a.trim()),
+        }
+      : null;
+    try {
+      const c = connections.setPatrol(params.id!, repo, rule);
+      if (!c) throw new HttpError(404, "no such connection");
+      return { connection: c };
+    } catch (e) {
+      if (e instanceof HttpError) throw e;
+      throw new HttpError(400, (e as Error).message);
+    }
   });
 
   r.delete("/api/connections/:id", ({ params }) => ({ ok: connections.remove(params.id!) }));
@@ -118,17 +139,7 @@ export function connectionRoutes(r: Router, ctx: DaemonContext) {
       }
     }
 
-    let log: FailureLog | undefined;
-    let logError: string | undefined;
-    if (ev.type === "ci.failed") {
-      try {
-        const host = connections.host(conn.id);
-        log = await host.failureLog?.(ev.repo, ev);
-        if (log) log = { steps: log.steps, log: redactString(log.log) };
-      } catch (e) {
-        logError = (e as Error).message;
-      }
-    }
+    const { log, logError } = await connections.failureLog(ev);
     const prompt = buildPrompt(ev, { isolated, branch, remote: clone.remote, pushTo: handoff.pushTo, newBranch: handoff.newBranch, log, logError });
     connections.rememberClone(conn.id, ev.repo, folder);
     connections.setHandoff(ev.id, handoff);

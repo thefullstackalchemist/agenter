@@ -1,7 +1,7 @@
-import type { ConnectionInfo, GitHostKind, GitHostKindInfo, RemoteEvent, RepoRef } from "@agenters/shared";
+import type { ConnectionInfo, GitHostKind, GitHostKindInfo, RemoteEvent, RepoPatrol, RepoRef } from "@agenters/shared";
 export type { ConnectionInfo, GitHostKind, GitHostKindInfo, RemoteEvent, RepoRef };
-import type { AgentBrand, Beacon, PatrolInfo, PatrolRun, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState } from "@agenters/shared";
-export type { AgentBrand, Beacon, PatrolInfo, PatrolRun, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState };
+import type { AgentBrand, Beacon, VariantInfo, PatrolInfo, PatrolRun, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState } from "@agenters/shared";
+export type { AgentBrand, Beacon, VariantInfo, PatrolInfo, PatrolRun, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState };
 
 export interface ProviderTest {
   ok: boolean;
@@ -265,6 +265,23 @@ export class Api {
     if (params.unread) q.set("unread", "1");
     return this.req<{ events: RemoteEvent[]; unread: number }>(`/api/remote-events?${q}`);
   }
+  // ---- variants
+  variants(project?: string) {
+    return this.req<{ variants: VariantInfo[]; root: string }>(`/api/variants${project ? `?project=${encodeURIComponent(project)}` : ""}`);
+  }
+  createVariant(body: { project: string; branch: string; start?: "head" | "default" }) {
+    return this.req<VariantInfo>("/api/variants", { method: "POST", body: JSON.stringify(body) });
+  }
+  convergeVariant(id: string, push: boolean) {
+    return this.req<VariantInfo>(`/api/variants/${encodeURIComponent(id)}/converge`, { method: "POST", body: JSON.stringify({ push }) });
+  }
+  discardVariant(id: string, force: boolean) {
+    return this.req<VariantInfo>(`/api/variants/${encodeURIComponent(id)}/discard`, { method: "POST", body: JSON.stringify({ force }) });
+  }
+  setVariantsRoot(root: string) {
+    return this.req<{ root: string }>("/api/settings/variants", { method: "PUT", body: JSON.stringify({ root }) });
+  }
+
   // ---- patrols and beacons
   patrols(scoutId?: string) {
     return this.req<{ patrols: PatrolInfo[] }>(`/api/patrols${scoutId ? `?scout=${encodeURIComponent(scoutId)}` : ""}`).then((r) => r.patrols);
@@ -297,6 +314,9 @@ export class Api {
     return this.req<{ ok: boolean; branch: string; commits: number; prUrl?: string }>(`/api/beacons/${encodeURIComponent(id)}/push`, { method: "POST" });
   }
 
+  setRepoPatrol(connectionId: string, repo: string, rule: RepoPatrol | null) {
+    return this.req<{ connection: ConnectionInfo }>(`/api/connections/${encodeURIComponent(connectionId)}/patrols`, { method: "PUT", body: JSON.stringify({ repo, rule }) });
+  }
   eventClones(id: string) {
     return this.req<{ clones: { path: string; remote: string }[]; remembered: string | null }>(`/api/remote-events/${encodeURIComponent(id)}/clones`);
   }
@@ -353,6 +373,10 @@ export class Api {
   }
   events(id: string, includeSubagents: boolean) {
     return this.req<{ events: AgentEvent[] }>(`/api/sessions/${encodeURIComponent(id)}/events?includeSubagents=${includeSubagents ? 1 : 0}`).then((r) => r.events);
+  }
+  /** Remove a chat from Agenters (the agent's own history files are kept). */
+  deleteSession(id: string) {
+    return this.req<{ ok: boolean; removed: number }>(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
   }
   rename(id: string, name: string) {
     return this.req<{ session: Session }>(`/api/sessions/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) });

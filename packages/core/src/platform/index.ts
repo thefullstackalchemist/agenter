@@ -150,3 +150,41 @@ export function findExecutable(name: string, extraDirs: string[] = []): string |
 }
 
 export { createSecretStore, type SecretStore } from "./secrets.js";
+
+/**
+ * Copy a folder fast. macOS: an APFS clone (`cp -c`), instant and sharing disk blocks until files change;
+ * falls back to a normal copy on volumes without clones. Linux: reflink when the filesystem supports it.
+ * Windows: a normal recursive copy.
+ */
+/**
+ * Delete a folder tree. Inside Electron, `fs` treats .asar files as folders (and fails to remove them as such),
+ * and a project's node_modules can hold one (the electron package does); this turns that off while deleting.
+ */
+export function removeDir(dir: string): void {
+  const p = process as { noAsar?: boolean };
+  const before = p.noAsar;
+  p.noAsar = true;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } finally {
+    p.noAsar = before;
+  }
+}
+
+export async function cloneDir(src: string, dst: string, platform: Platform = currentPlatform()): Promise<void> {
+  const { execFile } = await import("node:child_process");
+  const run = (cmd: string, args: string[]) =>
+    new Promise<void>((resolve, reject) =>
+      execFile(cmd, args, { timeout: 30 * 60_000, maxBuffer: 1_000_000 }, (err, _o, stderr) => (err ? reject(new Error((stderr || err.message).trim())) : resolve())),
+    );
+  if (platform === "darwin") {
+    try {
+      return await run("cp", ["-c", "-R", src, dst]);
+    } catch {
+      removeDir(dst);
+      return run("cp", ["-R", src, dst]);
+    }
+  }
+  if (platform === "linux") return run("cp", ["-R", "--reflink=auto", src, dst]);
+  await fs.promises.cp(src, dst, { recursive: true, verbatimSymlinks: true });
+}

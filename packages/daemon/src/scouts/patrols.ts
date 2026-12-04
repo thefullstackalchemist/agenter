@@ -6,9 +6,7 @@
  * Patrols never fix anything themselves. A beacon can be handed to a coding agent, with the user's approval.
  */
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-import { PATROL_INTERVALS, redactString, type Beacon, type PatrolInfo, type PatrolRun, type Severity } from "@agenters/core";
+import { PATROL_INTERVALS, readJson, redactString, writeJson, type Beacon, type PatrolInfo, type PatrolRun, type Severity } from "@agenters/core";
 import { HttpError } from "../http.js";
 import type { ScoutManager } from "./manager.js";
 import type { ScoutStore } from "./store.js";
@@ -25,7 +23,6 @@ const KEEP_FREE = 1;
 const MAX_SLOTS = 4;
 const MAX_RUNS = 20;
 const MAX_BEACONS = 200;
-const PRIVATE = process.platform === "win32" ? undefined : 0o600;
 
 export interface Verdict {
   status: "ok" | "beacon" | "unclear";
@@ -83,16 +80,11 @@ export class PatrolService {
   // ---- storage
 
   private readAll(): PatrolFile[] {
-    try {
-      return JSON.parse(fs.readFileSync(this.file, "utf8")) as PatrolFile[];
-    } catch {
-      return [];
-    }
+    return readJson<PatrolFile[]>(this.file, []);
   }
 
   private writeAll(list: PatrolFile[]) {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file, JSON.stringify(list, null, 2), { mode: PRIVATE });
+    writeJson(this.file, list);
   }
 
   private update(id: string, fn: (p: PatrolFile) => void): PatrolFile {
@@ -260,16 +252,11 @@ export class PatrolService {
   // ---- beacons
 
   private readBeacons(): Beacon[] {
-    try {
-      return JSON.parse(fs.readFileSync(this.beaconsFile, "utf8")) as Beacon[];
-    } catch {
-      return [];
-    }
+    return readJson<Beacon[]>(this.beaconsFile, []);
   }
 
   private writeBeacons(list: Beacon[]) {
-    fs.mkdirSync(path.dirname(this.beaconsFile), { recursive: true });
-    fs.writeFileSync(this.beaconsFile, JSON.stringify(list.slice(0, MAX_BEACONS), null, 2), { mode: PRIVATE });
+    writeJson(this.beaconsFile, list.slice(0, MAX_BEACONS));
   }
 
   beacons(): Beacon[] {
