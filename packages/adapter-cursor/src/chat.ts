@@ -13,12 +13,11 @@ import { Readable, Writable } from "node:stream";
 import { PROTOCOL_VERSION, client, methods, ndJsonStream, type ClientConnection, type ContentBlock, type SessionUpdate } from "@agentclientprotocol/sdk";
 import type { ChatAttachment, ChatCapability, ChatMessage, ChatMode, ChatRun, ChatStartOptions, ChatStreamEvent } from "@agenters/core";
 
-/** Cursor's CLI asks before acting by default; the same modes as its --permission-mode, minus the unchecked ones. */
+/** The modes Cursor's agent offers over ACP (session/new reports them; checked against grok 2.0.9). */
 export const CURSOR_MODES: ChatMode[] = [
-  { id: "default", label: "Ask", description: "Asks before edits and commands" },
-  { id: "acceptEdits", label: "Accept edits", description: "Edits files without asking; commands still ask" },
+  { id: "default", label: "Agent", description: "Works on the task; asks before acting" },
   { id: "plan", label: "Plan", description: "Plans first, changes nothing until you approve" },
-  { id: "auto", label: "Auto", description: "Decides itself what is safe to run" },
+  { id: "ask", label: "Ask", description: "Answers questions about the code; changes nothing" },
 ];
 
 /** The grok binary: on PATH, or where its installer puts it. */

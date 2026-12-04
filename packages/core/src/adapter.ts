@@ -151,6 +151,8 @@ export interface ContextCapability {
 }
 
 export interface UsageCapability {
+  /** Whether usage can be read on this machine (e.g. the CLI is installed). Default: true. */
+  available?(): boolean;
   fetch(timeoutMs?: number): Promise<UsageInfo>;
 }
 

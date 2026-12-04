@@ -204,8 +204,9 @@ export class Api {
   agents() {
     return this.req<{ agents: AgentInfo[] }>("/api/agents").then((r) => r.agents);
   }
-  usage(refresh = false) {
-    return this.req<{ usage: UsageState | null }>(`/api/usage${refresh ? "?refresh=1" : ""}`).then((r) => r.usage);
+  usage(refresh = false, agent?: string) {
+    const q = new URLSearchParams({ ...(refresh ? { refresh: "1" } : {}), ...(agent ? { agent } : {}) }).toString();
+    return this.req<{ usage: UsageState | null }>(`/api/usage${q ? `?${q}` : ""}`).then((r) => r.usage);
   }
   projects() {
     return this.req<{ projects: Project[] }>("/api/projects").then((r) => r.projects);

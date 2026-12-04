@@ -26,21 +26,21 @@ describe("Cursor chat over ACP", () => {
     expect(findGrok()).toBe(path.join(fixtures, "grok"));
     expect(cursorChat.available()).toEqual({ ok: true, command: path.join(fixtures, "grok") });
 
-    const run = cursorChat.start({ cwd: process.cwd(), prompt: "make hello.txt", permissionMode: "acceptEdits" });
+    const run = cursorChat.start({ cwd: process.cwd(), prompt: "make hello.txt", permissionMode: "ask" });
     const c = collect(run);
     await c.until(() => c.turns() === 1);
     expect(run.sessionId).toBe("s-new");
     const types = c.events.map((e) => e.type);
     expect(types[0]).toBe("started");
-    expect(c.events).toContainEqual({ type: "mode", mode: "acceptEdits" }); // the mode asked for at start
+    expect(c.events).toContainEqual({ type: "mode", mode: "ask" }); // the mode asked for at start
     // Streamed text, then one message with the thinking and the text, then the tool call, its permission and result.
-    expect(c.events.filter((e) => e.type === "delta").map((e) => (e as { text: string }).text)).toEqual(["You said: make hello.txt.", " Writing it.", "Done (acceptEdits)."]);
+    expect(c.events.filter((e) => e.type === "delta").map((e) => (e as { text: string }).text)).toEqual(["You said: make hello.txt.", " Writing it.", "Done (ask)."]);
     const messages = c.events.flatMap((e) => (e.type === "message" ? [e.message] : []));
     expect(messages.map((m) => m.blocks)).toEqual([
       [{ type: "thinking", text: "pondering" }, { type: "text", text: "You said: make hello.txt. Writing it." }],
       [{ type: "tool_use", id: "t1", name: "Write hello.txt", input: { path: "hello.txt" } }],
       [{ type: "tool_result", toolUseId: "t1", content: "wrote 5 bytes", isError: false }],
-      [{ type: "text", text: "Done (acceptEdits)." }],
+      [{ type: "text", text: "Done (ask)." }],
     ]);
     expect(c.events.find((e) => e.type === "permission")).toMatchObject({ tool: "Write hello.txt", input: { path: "hello.txt" } });
     expect(c.events.find((e) => e.type === "turn_end")).toMatchObject({ ok: true });

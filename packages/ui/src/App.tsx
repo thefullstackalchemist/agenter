@@ -6,7 +6,7 @@ import { SearchView } from "./SearchView";
 import { ThemeSwitch } from "./ThemeSwitch";
 import { ProjectsBar } from "./ProjectsBar";
 import { NewChat } from "./NewChat";
-import { UsageMeter } from "./UsageMeter";
+import { UsageMeters } from "./UsageMeter";
 import { HubLogo as Logo } from "./components/HubLogo";
 import { AgentsProvider } from "./agents";
 import { SettingsView } from "./SettingsView";
@@ -277,7 +277,7 @@ export function App() {
             Settings
           </a>
         </nav>
-        {api && <UsageMeter api={api} />}
+        {api && <UsageMeters api={api} />}
         <span className={`conn ${connected ? "on" : ""}`} title={connected ? "Live: connected to the daemon" : "Not connected to the daemon"}>
           <i />
           {connected ? "Live" : "Offline"}

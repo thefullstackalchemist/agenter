@@ -6,7 +6,7 @@ import { PROTOCOL_VERSION, agent, methods, ndJsonStream } from "@agentclientprot
 
 if (process.argv[2] !== "agent" || process.argv[3] !== "stdio") process.exit(2);
 let mode = "default";
-const modes = { currentModeId: mode, availableModes: ["default", "acceptEdits", "plan", "auto"].map((id) => ({ id, name: id })) };
+const modes = { currentModeId: mode, availableModes: ["default", "plan", "ask"].map((id) => ({ id, name: id })) };
 const update = (client, sessionId, u) => client.notify(methods.client.session.update, { sessionId, update: u });
 
 agent({ name: "fake-grok" })

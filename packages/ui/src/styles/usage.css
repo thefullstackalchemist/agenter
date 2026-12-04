@@ -26,3 +26,4 @@
 /* The agent's logo as the meter: grey drains in from the top as the plan's quota is used. */
 .usage-chip.usage-glyph { padding: 5px 9px; }
 .usage-chip.usage-glyph .agent-glyph { transition: background-image 0.6s ease; }
+.usage + .usage { margin-left: 6px; }

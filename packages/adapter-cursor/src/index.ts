@@ -3,6 +3,7 @@ import { CURSOR_BRAND } from "./brand.js";
 import { cursorChat } from "./chat.js";
 import { listCursorSessions, readCursorTranscript } from "./history.js";
 import { cursorHooks } from "./hooks.js";
+import { cursorUsage } from "./usage.js";
 import { AGENT_ID } from "./normalize.js";
 
 export * from "./brand.js";
@@ -10,6 +11,7 @@ export * from "./chat.js";
 export * from "./history.js";
 export * from "./hooks.js";
 export * from "./normalize.js";
+export * from "./usage.js";
 
 /** The Cursor plug-in: its agent chats (live through its hooks), and chatting with it through its CLI. */
 export const cursorAdapter: AgentAdapter = {
@@ -19,6 +21,7 @@ export const cursorAdapter: AgentAdapter = {
   hooks: cursorHooks,
   history: { listSessions: () => listCursorSessions(), readTranscript: (id) => readCursorTranscript(id) },
   chat: cursorChat,
+  usage: cursorUsage,
 };
 
 export default cursorAdapter;
