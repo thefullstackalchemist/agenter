@@ -105,7 +105,7 @@ export class VariantService {
       }
       return { dir: toStoredPath(dir), baseSha: await git(dir, ["rev-parse", "HEAD"], 5000), from: from === "HEAD" ? undefined : from };
     } catch (e) {
-      fs.rmSync(dir, { recursive: true, force: true });
+      platform.removeDir(dir);
       throw e;
     }
   }
@@ -172,9 +172,9 @@ export class VariantService {
         throw new HttpError(409, `Couldn't bring ${v.branch} into ${v.project}: ${(e as Error).message}. The variant is kept.${pushedTo ? ` (It was pushed to ${pushedTo}.)` : ""}`);
       }
     }
-    this.remove(v.path);
     const done: VariantInfo = { ...v, status: "converged", closedAt: new Date().toISOString(), pushedTo };
     this.save(done);
+    this.removeCopy(done);
     return done;
   }
 
@@ -185,9 +185,9 @@ export class VariantService {
     if (v.status !== "active") throw new HttpError(409, `This variant was already ${v.status}.`);
     const st = await this.state(v).catch(() => ({ exists: false, dirty: [], ahead: 0 }));
     if (!force && (st.ahead > 0 || st.dirty.length)) throw new HttpError(409, `The variant has ${st.ahead} commit(s) and ${st.dirty.length} changed file(s) that would be lost.`);
-    this.remove(v.path);
     const done: VariantInfo = { ...v, status: "discarded", closedAt: new Date().toISOString() };
     this.save(done);
+    this.removeCopy(done);
     return done;
   }
 
@@ -212,8 +212,17 @@ export class VariantService {
     return next;
   }
 
+  /** Delete a closed variant's copy. The work is already saved, so a failure is logged, not thrown. */
+  private removeCopy(v: VariantInfo) {
+    try {
+      this.remove(v.path);
+    } catch (e) {
+      this.log(`variant ${v.id}: couldn't delete the copy at ${v.path}: ${(e as Error).message}`);
+    }
+  }
+
   private remove(dir: string) {
     if (!this.owned(dir)) throw new HttpError(500, `Refusing to delete ${dir}: it isn't a variant folder.`);
-    fs.rmSync(dir, { recursive: true, force: true });
+    platform.removeDir(dir);
   }
 }

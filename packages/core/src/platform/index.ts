@@ -156,6 +156,21 @@ export { createSecretStore, type SecretStore } from "./secrets.js";
  * falls back to a normal copy on volumes without clones. Linux: reflink when the filesystem supports it.
  * Windows: a normal recursive copy.
  */
+/**
+ * Delete a folder tree. Inside Electron, `fs` treats .asar files as folders (and fails to remove them as such),
+ * and a project's node_modules can hold one (the electron package does); this turns that off while deleting.
+ */
+export function removeDir(dir: string): void {
+  const p = process as { noAsar?: boolean };
+  const before = p.noAsar;
+  p.noAsar = true;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } finally {
+    p.noAsar = before;
+  }
+}
+
 export async function cloneDir(src: string, dst: string, platform: Platform = currentPlatform()): Promise<void> {
   const { execFile } = await import("node:child_process");
   const run = (cmd: string, args: string[]) =>
@@ -166,7 +181,7 @@ export async function cloneDir(src: string, dst: string, platform: Platform = cu
     try {
       return await run("cp", ["-c", "-R", src, dst]);
     } catch {
-      fs.rmSync(dst, { recursive: true, force: true });
+      removeDir(dst);
       return run("cp", ["-R", src, dst]);
     }
   }

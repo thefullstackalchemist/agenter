@@ -16,7 +16,8 @@ export function useVariantFor(api: Api, project: string | null, cwd: string | nu
   }, [api, project, cwd]);
   useEffect(() => {
     load();
-    return api.subscribe((t) => t === "variants" && load());
+    // Also after each agent reply: its commits change the count.
+    return api.subscribe((t, d) => (t === "variants" || (t === "chat" && (d as { event?: { type?: string } }).event?.type === "turn_end")) && load());
   }, [api, load]);
   return { variant, reload: load };
 }
