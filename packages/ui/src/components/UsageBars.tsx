@@ -9,17 +9,6 @@ export function UsageBar({ percent, big = false }: { percent: number; big?: bool
   );
 }
 
-/** Compact "Session ▮▮▯ 42%" for headers. */
-export function UsageMini({ limit }: { limit: UsageLimit }) {
-  return (
-    <span className={`usage-mini ${usageLevel(limit.percent)}`}>
-      <span className="usage-mini-label">{usageLabel(limit.label)}</span>
-      <UsageBar percent={limit.percent} />
-      <span className="usage-pct">{limit.percent}%</span>
-    </span>
-  );
-}
-
 /** Full row: label, "% used", bar and reset time. */
 export function UsageRow({ limit, short = false }: { limit: UsageLimit; short?: boolean }) {
   return (

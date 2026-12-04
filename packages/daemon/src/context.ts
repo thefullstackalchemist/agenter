@@ -6,13 +6,14 @@ import type { UsageService } from "./services/usage.js";
 import type { ConnectionsService } from "./githost/service.js";
 import type { ScoutManager } from "./scouts/manager.js";
 import type { ScoutStore } from "./scouts/store.js";
+import type { AssistantService } from "./assistant/service.js";
 import type { PatrolService } from "./scouts/patrols.js";
 import type { VariantService } from "./variants.js";
 
 /** A session row plus what the UI needs: live process, chat state and the computed activity. */
 export type DecoratedSession = SessionRow & {
   live: { pid: number; kind: string | null } | null;
-  chat: { active: boolean; busy: boolean };
+  chat: { active: boolean; busy: boolean; mode?: string };
   canChat: boolean;
   activity: SessionActivity;
 };
@@ -33,6 +34,7 @@ export interface DaemonContext {
   /** OS keychain (macOS) or a private file: API keys and scout credentials. */
   secrets: SecretStore;
   scoutStore: ScoutStore;
+  assistant: AssistantService;
   scouts: ScoutManager;
   connections: ConnectionsService;
   patrols: PatrolService;

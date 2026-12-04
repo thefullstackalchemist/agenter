@@ -51,7 +51,7 @@
 .dl.del .sign { color: var(--red); }
 .dl.more { color: var(--muted); padding: 4px 10px; }
 
-.working { display: flex; align-items: center; gap: 10px; color: var(--muted); font-weight: 700; font-size: 14px; margin-bottom: 14px; }
+.chat-working { display: flex; align-items: center; gap: 10px; color: var(--muted); font-weight: 700; font-size: 14px; margin-bottom: 14px; }
 .dots { display: inline-flex; gap: 4px; }
 .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: bounce 1.2s infinite ease-in-out; }
 .dots i:nth-child(2) { animation-delay: 0.15s; }
@@ -183,3 +183,28 @@
 .steps-body { border-top: 1px solid var(--border); padding: 8px; display: grid; gap: 6px; }
 .steps-body .thinking { margin: 0; }
 .approval-actions { flex-wrap: wrap; }
+
+/* Chat mode (Claude Code permission modes) */
+.mode-pick { align-self: flex-end; display: flex; }
+.mode-pick select {
+  appearance: none; -webkit-appearance: none; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2, transparent);
+  color: var(--muted); font: inherit; font-size: 12px; font-weight: 700; padding: 5px 12px; height: 32px; cursor: pointer;
+}
+.mode-pick select:hover { color: var(--text); }
+.mode-pick.mode-acceptEdits select { color: var(--accent); border-color: var(--accent); }
+.mode-pick.mode-plan select { color: var(--green); border-color: var(--green); }
+.mode-pick.mode-auto select { color: var(--amber); border-color: var(--amber); }
+
+/* The Agenters assistant: pinned row and its chat */
+.sessions.pinned { border-bottom: 1px solid var(--border); margin-bottom: 4px; padding-bottom: 4px; }
+.assistant-mark { width: 16px; height: 16px; flex: none; }
+.assistant-row kbd { margin-left: auto; font: 600 11px var(--mono); border: 1px solid var(--border); border-radius: 5px; padding: 0 5px; }
+.assistant-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.assistant-head { display: flex; align-items: center; gap: 12px; padding: 14px 28px; border-bottom: 1px solid var(--border); }
+.assistant-head > div { display: grid; }
+.assistant-head > button { margin-left: auto; }
+.assistant-logo { width: 26px; height: 26px; }
+
+/* A long message's expand/collapse */
+.bubble .fold { display: block; margin-top: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 12.5px; font-weight: 600; opacity: 0.8; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.bubble .fold:hover { opacity: 1; }

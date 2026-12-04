@@ -15,13 +15,21 @@ import { parseScoutRoute, type ScoutRoute } from "./scouts/routes";
 import { ScoutsHome } from "./scouts/ScoutsHome";
 import { ScoutSetup } from "./scouts/ScoutSetup";
 import { ScoutView } from "./scouts/ScoutView";
+import { usePendingVariants, VariantProgress } from "./VariantProgress";
+import { AssistantView } from "./AssistantView";
+import { AssistantRow } from "./AssistantRow";
+import { ASSISTANT_ID } from "@agenters/shared";
 
-type Route = { name: "list" } | { name: "session"; id: string } | { name: "search"; q: string } | { name: "new"; cwd?: string } | { name: "settings" } | { name: "activity" } | ScoutRoute;
+type Route = { name: "list" } | { name: "assistant" } | { name: "session"; id: string } | { name: "variant"; id: string } | { name: "search"; q: string } | { name: "new"; cwd?: string } | { name: "settings" } | { name: "activity" } | ScoutRoute;
 
 function parseRoute(): Route {
   const h = location.hash.replace(/^#/, "");
   const s = /^\/s\/(.+)$/.exec(h);
+  // The assistant's approvals open "its session" from notifications and the island.
+  if (h === "/agenters" || (s && decodeURIComponent(s[1]!) === ASSISTANT_ID)) return { name: "assistant" };
   if (s) return { name: "session", id: decodeURIComponent(s[1]!) };
+  const v = /^\/v\/(.+)$/.exec(h);
+  if (v) return { name: "variant", id: decodeURIComponent(v[1]!) };
   const q = /^\/search\/(.*)$/.exec(h);
   if (q) return { name: "search", q: decodeURIComponent(q[1]!) };
   const n = /^\/new(?:\/(.+))?$/.exec(h);
@@ -137,6 +145,18 @@ export function App() {
   const [query, setQuery] = useState(route.name === "search" ? route.q : "");
   const refreshTimer = useRef<number>();
 
+  // ⌘K (Ctrl+K): talk to Agenters from anywhere in the app.
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        location.hash = "/agenters";
+      }
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, []);
+
   useEffect(() => {
     const on = () => setRoute(parseRoute());
     window.addEventListener("hashchange", on);
@@ -222,6 +242,7 @@ export function App() {
   }
 
   const selectedId = route.name === "session" ? route.id : undefined;
+  const pendingVariants = usePendingVariants(api);
 
   return (
     <AgentsProvider api={api}>
@@ -274,11 +295,20 @@ export function App() {
 
       <main className="panes" style={{ "--list-w": `${listWidth}px` } as CSSProperties}>
         <section className="pane list-pane">
-          <SessionList sessions={sessions} selectedId={selectedId} showProject={selectedProjects.length !== 1} />
+          <SessionList
+            sessions={sessions}
+            selectedId={selectedId}
+            showProject={selectedProjects.length !== 1}
+            preparing={pendingVariants.filter((v) => !selectedProjects.length || selectedProjects.includes(v.project))}
+            selectedVariant={route.name === "variant" ? route.id : undefined}
+            assistant={<AssistantRow api={api} selected={route.name === "assistant"} />}
+          />
         </section>
         <Resizer width={listWidth} onChange={setListWidth} />
-        <section className={`pane detail-pane ${route.name === "session" || route.name === "scout" ? "flush" : ""}`}>
+        <section className={`pane detail-pane ${route.name === "session" || route.name === "scout" || route.name === "assistant" ? "flush" : ""}`}>
           {route.name === "session" && <SessionView key={route.id} api={api} id={route.id} tick={tick} onChanged={loadAll} />}
+          {route.name === "variant" && <VariantProgress key={route.id} api={api} id={route.id} />}
+          {route.name === "assistant" && <AssistantView api={api} />}
           {route.name === "search" && <SearchView api={api} q={route.q} tick={tick} />}
           {route.name === "new" && <NewChat key={route.cwd ?? ""} api={api} projects={projects} project={route.cwd ?? selectedProjects[0] ?? null} />}
           {route.name === "settings" && <SettingsView api={api} />}

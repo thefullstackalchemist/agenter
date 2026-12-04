@@ -1,6 +1,12 @@
 import type { ConnectionInfo, GitHostKind, GitHostKindInfo, RemoteEvent, RepoPatrol, RepoRef } from "@agenters/shared";
+export interface ChatModeInfo {
+  id: string;
+  label: string;
+  description: string;
+}
+
 export type { ConnectionInfo, GitHostKind, GitHostKindInfo, RemoteEvent, RepoRef };
-import type { AgentBrand, Beacon, VariantInfo, PatrolInfo, PatrolRun, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState } from "@agenters/shared";
+import type { AgentBrand, AssistantStatus, Beacon, VariantInfo, PatrolInfo, PatrolRun, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState } from "@agenters/shared";
 export type { AgentBrand, Beacon, VariantInfo, PatrolInfo, PatrolRun, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState };
 
 export interface ProviderTest {
@@ -50,7 +56,7 @@ export interface Session {
   scratchpad_dir: string | null;
   origin: "hook" | "history" | "agenters";
   live?: { pid: number; kind: string | null } | null;
-  chat?: { active: boolean; busy: boolean };
+  chat?: { active: boolean; busy: boolean; mode?: string };
   canChat?: boolean;
   /** What the session is doing now, computed by the daemon (same everywhere in Agenters). */
   activity: SessionActivity;
@@ -132,6 +138,8 @@ export interface AgentInfo {
   commands: { slashCommands: string[]; skills: string[] } | null;
   /** Descriptions / hidden / default commands, from the adapter. */
   commandCatalog: { descriptions: Record<string, string>; hidden: string[]; defaults: string[] } | null;
+  /** Ways of working to pick per chat (Claude Code: permission modes), the default first. */
+  modes: ChatModeInfo[];
 }
 
 export class ApiError extends Error {
@@ -211,8 +219,12 @@ export class Api {
   contextFile(id: string, path: string) {
     return this.req<{ file: ContextFile; content: string | null; reason?: string }>(`/api/sessions/${encodeURIComponent(id)}/context/file?path=${encodeURIComponent(path)}`);
   }
-  chat(body: { sessionId?: string; cwd?: string; agent?: string; text: string; images?: { mediaType: string; data: string }[] }) {
+  chat(body: { sessionId?: string; cwd?: string; agent?: string; text: string; images?: { mediaType: string; data: string }[]; mode?: string }) {
     return this.req<{ runKey: string; sessionId?: string }>("/api/chat", { method: "POST", body: JSON.stringify(body) });
+  }
+  /** Switch a running chat's mode now; `applied: false` means it isn't running (the mode goes with the next message). */
+  setChatMode(sessionId: string, mode: string) {
+    return this.req<{ applied: boolean }>("/api/chat/mode", { method: "POST", body: JSON.stringify({ sessionId, mode }) });
   }
   interrupt(id: string) {
     return this.req<{ ok: boolean }>(`/api/chat/${encodeURIComponent(id)}/interrupt`, { method: "POST" });
@@ -265,12 +277,34 @@ export class Api {
     if (params.unread) q.set("unread", "1");
     return this.req<{ events: RemoteEvent[]; unread: number }>(`/api/remote-events?${q}`);
   }
+  // ---- the Agenters assistant
+  assistant() {
+    return this.req<AssistantStatus & { messages: ChatMessage[] }>("/api/assistant");
+  }
+  askAssistant(text: string) {
+    return this.req<{ ok: boolean }>("/api/assistant", { method: "POST", body: JSON.stringify({ text }) });
+  }
+  stopAssistant() {
+    return this.req<{ ok: boolean }>("/api/assistant/stop", { method: "POST" });
+  }
+  clearAssistant() {
+    return this.req<{ ok: boolean }>("/api/assistant", { method: "DELETE" });
+  }
+
   // ---- variants
   variants(project?: string) {
     return this.req<{ variants: VariantInfo[]; root: string }>(`/api/variants${project ? `?project=${encodeURIComponent(project)}` : ""}`);
   }
-  createVariant(body: { project: string; branch: string; start?: "head" | "default" }) {
+  /** Returns at once (status "preparing"); with `chat`, its first chat starts by itself when the copy is ready. */
+  createVariant(body: { project: string; branch: string; from?: string; withIgnored?: boolean; chat?: { agent?: string; text: string; images?: { mediaType: string; data: string }[]; mode?: string } }) {
     return this.req<VariantInfo>("/api/variants", { method: "POST", body: JSON.stringify(body) });
+  }
+  /** Branches a variant of `project` can start from (local first, then ones only on its remote). */
+  variantBranches(project: string) {
+    return this.req<{ current?: string; branches: string[] }>(`/api/variants/branches?project=${encodeURIComponent(project)}`);
+  }
+  variant(id: string) {
+    return this.req<VariantInfo>(`/api/variants/${encodeURIComponent(id)}`);
   }
   convergeVariant(id: string, push: boolean) {
     return this.req<VariantInfo>(`/api/variants/${encodeURIComponent(id)}/converge`, { method: "POST", body: JSON.stringify({ push }) });

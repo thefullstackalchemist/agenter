@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { timeAgo } from "@agenters/shared";
+import { timeAgo, usageLabel, usageResets } from "@agenters/shared";
 import type { Api, UsageState } from "./api";
 import { useAgents } from "./agents";
-import { UsageMini, UsageRow } from "./components/UsageBars";
+import { AgentGlyph } from "./components/AgentGlyph";
+import { UsageRow } from "./components/UsageBars";
 
 /** Plan usage from the agent (e.g. Claude Code's /usage): compact bars in the header, details on click. */
 export function UsageMeter({ api }: { api: Api }) {
@@ -27,6 +28,11 @@ export function UsageMeter({ api }: { api: Api }) {
 
   const limits = usage?.info?.limits ?? [];
   if (!usage || (!limits.length && !usage.error && !usage.info?.raw)) return null;
+  // The logo drains by the limit closest to running out; hover lists them all.
+  const worst = limits.reduce<(typeof limits)[number] | undefined>((w, l) => (!w || l.percent > w.percent ? l : w), undefined);
+  const summary = limits.length
+    ? `${agentName} usage · ${limits.map((l) => `${usageLabel(l.label)} ${Math.round(l.percent)}%${l.resets ? ` (resets ${usageResets(l.resets)})` : ""}`).join(" · ")}`
+    : `Plan usage (from ${agentName})`;
 
   const refresh = async () => {
     setRefreshing(true);
@@ -39,8 +45,12 @@ export function UsageMeter({ api }: { api: Api }) {
 
   return (
     <div className="usage" ref={box} style={{ "--agent-color": agents.brand(usage.agent).color } as CSSProperties}>
-      <button className="usage-chip" onClick={() => setOpen(!open)} aria-expanded={open} title={`Plan usage (from ${agentName})`}>
-        {limits.length ? limits.slice(0, 2).map((l) => <UsageMini key={l.label} limit={l} />) : <span className="usage-mini-label">Usage</span>}
+      <button className="usage-chip usage-glyph" onClick={() => setOpen(!open)} aria-expanded={open} title={summary} aria-label={summary}>
+        {limits.length ? (
+          <AgentGlyph brand={agents.brand(usage.agent)} size={26} active drained={worst!.percent} />
+        ) : (
+          <span className="usage-mini-label">Usage</span>
+        )}
       </button>
       {open && (
         <div className="usage-pop" role="dialog" aria-label="Plan usage">

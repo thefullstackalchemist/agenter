@@ -14,6 +14,7 @@ export function describeAgent(a: AgentAdapter, ctx: DaemonContext) {
     chat: a.chat?.available() ?? null,
     commands: reported ?? null,
     commandCatalog: a.chat?.commands ?? null,
+    modes: a.chat?.modes ?? [],
   };
 }
 

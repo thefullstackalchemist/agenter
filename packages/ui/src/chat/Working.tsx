@@ -21,7 +21,7 @@ export function Working({ brand, waiting }: { brand: AgentBrand; waiting: boolea
   const secs = Math.floor((now - start) / 1000);
   const elapsed = secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`;
   return (
-    <div className={`working ${waiting ? "paused" : ""}`} role="status" style={{ "--agent-color": brand.color } as CSSProperties}>
+    <div className={`chat-working ${waiting ? "paused" : ""}`} role="status" style={{ "--agent-color": brand.color } as CSSProperties}>
       <AgentGlyph brand={brand} size={18} active motion={waiting ? "breathe" : "spin"} />
       <span className="verb">{waiting ? "Waiting for you" : `${VERBS[verb]}…`}</span>
       <span className="elapsed">{elapsed}</span>

@@ -8,6 +8,8 @@ import { HttpError, safeEqual, sendJson, serveStatic } from "./http.js";
 import { Router } from "./router.js";
 import { agentRoutes } from "./routes/agents.js";
 import { approvalRoutes } from "./routes/approvals.js";
+import { assistantRoutes } from "./routes/assistant.js";
+import { AssistantService } from "./assistant/service.js";
 import { chatRoutes } from "./routes/chat.js";
 import { ingestRoutes } from "./routes/ingest.js";
 import { miscRoutes } from "./routes/misc.js";
@@ -37,7 +39,8 @@ const HISTORY_SYNC_MS = 60_000;
 /** How often to look for agent processes starting or stopping outside Agenters, while a client listens. */
 const LIVE_WATCH_MS = 5_000;
 
-export const VERSION = "0.2.0";
+export { VERSION } from "./version.js";
+import { VERSION } from "./version.js";
 
 export interface DaemonOptions {
   store: Store;
@@ -95,6 +98,7 @@ export function createDaemon(opts: DaemonOptions) {
   const patrols = new PatrolService(path.join(paths.home, "patrols.json"), path.join(paths.dataDir, "beacons.json"), scoutStore, scouts, broadcast, log);
   patrols.start(opts.patrolsTickMs ?? 30_000);
   const variants = new VariantService(path.join(paths.home, "variants.json"), () => opts.config.variantsRoot ?? path.join(paths.home, "variants"), broadcast, log);
+  variants.recover();
   setVariantResolver((cwd) => variants.forPath(cwd)?.project);
   const usage = new UsageService(adapters, (u) => broadcast("usage", u), opts.usagePollMs ?? 3 * 60_000, () => clients.size > 0);
 
@@ -110,7 +114,7 @@ export function createDaemon(opts: DaemonOptions) {
     };
   }
 
-  const ctx: DaemonContext = {
+  const base: Omit<DaemonContext, "assistant"> = {
     store,
     adapters,
     config,
@@ -136,6 +140,7 @@ export function createDaemon(opts: DaemonOptions) {
       return n;
     },
   };
+  const ctx: DaemonContext = Object.assign(base, { assistant: new AssistantService(base, path.join(paths.home, "assistant.json"), broadcast) });
 
   // ---- history import: once at start, then every minute
   let historyTimer: NodeJS.Timeout | undefined;
@@ -180,6 +185,7 @@ export function createDaemon(opts: DaemonOptions) {
   connections.onFresh = (events) => void autofix.handle(events);
   scoutRoutes(router, ctx);
   patrolRoutes(router, ctx);
+  assistantRoutes(router, ctx);
   variantRoutes(router, ctx);
   connectionRoutes(router, ctx);
 

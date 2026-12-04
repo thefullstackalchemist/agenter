@@ -85,6 +85,8 @@ export interface ChatRun {
   send(text: string, attachments?: ChatAttachment[]): void;
   /** Answer a `permission` event. Adapters that never emit one may omit this. */
   answerPermission?(requestId: string, decision: "allow" | "deny", message?: string): void;
+  /** Switch the permission mode now, even mid-turn. The result arrives as a `mode` event. */
+  setMode?(mode: string): void;
   /** Stop the current turn but keep the session. */
   interrupt(): void;
   /** End the process. */
@@ -121,7 +123,16 @@ export interface ScoutRunOptions {
   model?: string;
 }
 
+/** A way of working the user can pick per chat (Claude Code: its permission modes). */
+export interface ChatMode {
+  id: string;
+  label: string;
+  description: string;
+}
+
 export interface ChatCapability {
+  /** Modes to offer, the default first. Switching mid-chat needs ChatRun.setMode. */
+  modes?: ChatMode[];
   /** Whether the agent binary is available, with a reason when it isn't. */
   available(): { ok: true; command: string } | { ok: false; reason: string };
   start(opts: ChatStartOptions): ChatRun;

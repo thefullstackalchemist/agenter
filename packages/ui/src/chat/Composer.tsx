@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { ChatModeInfo } from "../api";
 import { isImageFile, toAttachment, type ImageAttachment } from "../images";
 import { SlashList, filterSlash, type SlashItem } from "./SlashMenu";
 
@@ -41,6 +42,7 @@ export function Composer({
   slash,
   prefill,
   draftKey,
+  mode,
 }: {
   busy: boolean;
   onSend: (t: string, images: ImageAttachment[]) => Promise<void>;
@@ -51,6 +53,8 @@ export function Composer({
   prefill?: { text: string; n: number };
   /** Remember unsent text under this key (e.g. the session id). */
   draftKey?: string;
+  /** The agent's modes and the current one. Shift+Tab cycles them, as in Claude Code's terminal. */
+  mode?: { modes: ChatModeInfo[]; value: string; onChange: (id: string) => void };
 }) {
   const [text, setText] = useState(() => loadDraft(draftKey).text);
   const [slashActive, setSlashActive] = useState(0);
@@ -190,6 +194,12 @@ export function Composer({
               return;
             }
           }
+          if (e.key === "Tab" && e.shiftKey && mode && mode.modes.length > 1) {
+            e.preventDefault();
+            const i = mode.modes.findIndex((m) => m.id === mode.value);
+            mode.onChange(mode.modes[(i + 1) % mode.modes.length]!.id);
+            return;
+          }
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             void submit();
@@ -197,6 +207,7 @@ export function Composer({
         }}
         aria-label="Message"
       />
+      {mode && mode.modes.length > 1 && <ModePicker {...mode} />}
       {busy && onStop ? (
         <button type="button" className="stop" onClick={onStop} title="Stop the current turn">
           <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -210,5 +221,22 @@ export function Composer({
         </svg>
       </button>
     </form>
+  );
+}
+
+/** The chat's mode, as a compact select next to Send. */
+function ModePicker({ modes, value, onChange }: { modes: ChatModeInfo[]; value: string; onChange: (id: string) => void }) {
+  const current = modes.find((m) => m.id === value) ?? modes[0]!;
+  return (
+    <label className={`mode-pick mode-${current.id}`} title={`${current.description} Shift+Tab switches modes.`}>
+      <span className="sr-only">Mode</span>
+      <select value={current.id} onChange={(e) => onChange(e.target.value)}>
+        {modes.map((m) => (
+          <option key={m.id} value={m.id} title={m.description}>
+            {m.label}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }

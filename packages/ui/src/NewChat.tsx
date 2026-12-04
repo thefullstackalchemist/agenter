@@ -4,6 +4,9 @@ import { Composer } from "./chat/Composer";
 import { shortPath } from "./format";
 import { go } from "./App";
 import { useAgents } from "./agents";
+import { goVariant } from "./VariantProgress";
+
+const IGNORED_KEY = "agenters.variant.withIgnored";
 
 /** Start a brand-new conversation in a project folder. */
 export function NewChat({ api, projects, project }: { api: Api; projects: Project[]; project: string | null }) {
@@ -15,9 +18,33 @@ export function NewChat({ api, projects, project }: { api: Api; projects: Projec
   const [agentId, setAgentId] = useState<string | undefined>();
   const agent = chatAgents.find((a) => a.id === agentId) ?? chatAgents[0];
   const name = agent?.displayName ?? "The agent";
+  const [mode, setMode] = useState<string | undefined>();
   const [asVariant, setAsVariant] = useState(false);
   const [branch, setBranch] = useState("");
-  const [start, setStart] = useState<"head" | "default">("head");
+  const [from, setFrom] = useState("");
+  const [withIgnored, setWithIgnored] = useState(() => {
+    try {
+      return localStorage.getItem(IGNORED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const chooseIgnored = (on: boolean) => {
+    setWithIgnored(on);
+    try {
+      localStorage.setItem(IGNORED_KEY, on ? "1" : "0");
+    } catch {
+      /* private window: just not remembered */
+    }
+  };
+  const [branches, setBranches] = useState<{ current?: string; branches: string[] } | null>(null);
+  useEffect(() => {
+    setBranches(null);
+    if (asVariant && cwd) api.variantBranches(cwd).then(setBranches, () => setBranches(null));
+  }, [api, asVariant, cwd]);
+  const fromName = from.trim();
+  // Only a hint: a branch that was never fetched isn't listed; the daemon checks the remote before copying.
+  const unknownFrom = !!fromName && !!branches && !branches.branches.some((b) => b === fromName || `origin/${b}` === fromName);
 
   useEffect(() => {
     if (!starting) return;
@@ -78,18 +105,38 @@ export function NewChat({ api, projects, project }: { api: Api; projects: Projec
           </label>
           <label className="field">
             <span>Start from</span>
-            <select value={start} onChange={(e) => setStart(e.target.value as "head" | "default")}>
-              <option value="head">The project's current commit</option>
-              <option value="default">The remote's default branch (fetched)</option>
-            </select>
+            <input
+              className="mono"
+              list="variant-from-branches"
+              value={from}
+              onChange={(e) => setFrom(e.target.value)}
+              placeholder={branches?.current ? `current commit (on ${branches.current})` : "current commit"}
+            />
+            <datalist id="variant-from-branches">
+              {branches?.branches.map((b) => <option key={b} value={b} />)}
+            </datalist>
           </label>
         </div>
       )}
+      {asVariant && (
+        <label className="check variant-opt">
+          <input type="checkbox" checked={withIgnored} onChange={(e) => chooseIgnored(e.target.checked)} />
+          <span>
+            <strong>Copy ignored files</strong> (node_modules, .env, builds). Slower for large projects, but the copy runs without reinstalling. Off: only what git tracks, and {name} installs what it needs.
+          </span>
+        </label>
+      )}
+      {asVariant && unknownFrom && (
+        <div className="banner warn small">
+          No branch “{fromName}” in this project. If it's only on the remote, it's checked when you start; otherwise fix the start branch.
+        </div>
+      )}
       <p className="note">{name} runs in this folder with your usual login, settings and MCP servers. Permission prompts appear here as Approve / Deny.</p>
-      {starting && !error && <div className="working">Starting {name}…</div>}
+      {starting && !error && <div className="chat-working">Starting {name}…</div>}
       {error && <div className="chat-error">{error}</div>}
       <div className="new-chat-composer">
         <Composer draftKey="new-chat"
+          mode={agent ? { modes: agent.modes ?? [], value: mode ?? agent.modes?.[0]?.id ?? "default", onChange: setMode } : undefined}
           busy={!!starting && !error}
           autoFocus
           placeholder={`What should ${name} do?`}
@@ -100,12 +147,14 @@ export function NewChat({ api, projects, project }: { api: Api; projects: Projec
               throw new Error("no folder");
             }
             try {
-              let dir = cwd;
+              const imgs = images.map((i) => ({ mediaType: i.mediaType, data: i.data }));
               if (asVariant) {
+                // The copy is made in the background and the chat starts by itself; follow it on its page.
                 if (!branch.trim()) throw new Error("Name the variant's branch.");
-                dir = (await api.createVariant({ project: cwd, branch: branch.trim(), start })).path;
+                const v = await api.createVariant({ project: cwd, branch: branch.trim(), from: fromName || undefined, withIgnored, chat: { agent: agent?.id, text, images: imgs, mode } });
+                return void goVariant(v.id);
               }
-              const r = await api.chat({ cwd: dir, agent: agent?.id, text, images: images.map((i) => ({ mediaType: i.mediaType, data: i.data })) });
+              const r = await api.chat({ cwd, agent: agent?.id, text, images: imgs, mode });
               setStarting(r.runKey);
             } catch (e) {
               setError((e as Error).message);

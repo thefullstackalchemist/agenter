@@ -6,10 +6,9 @@ import { shortPath } from "../format";
 import type { ImageAttachment } from "../images";
 import { ApprovalCard } from "./ApprovalCard";
 import { Composer } from "./Composer";
-import { Message } from "./Message";
-import { mergeMessages, resultsById, toItems } from "./model";
+import { mergeMessages } from "./model";
 import { SlashButton, slashItems } from "./SlashMenu";
-import { Steps } from "./Steps";
+import { Transcript } from "./Transcript";
 import { Working } from "./Working";
 
 interface Props {
@@ -34,6 +33,13 @@ export function ChatView({ api, session, onSessionChange }: Props) {
   const bottom = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const slash = useMemo(() => slashItems(agent?.commands, agent?.commandCatalog), [agent]);
+  const modes = agent?.modes ?? [];
+  const [mode, setMode] = useState(session.chat?.mode ?? modes[0]?.id ?? "default");
+  useEffect(() => void (session.chat?.mode && setMode(session.chat.mode)), [session.chat?.mode]);
+  const changeMode = (id: string) => {
+    setMode(id);
+    api.setChatMode(session.id, id).catch((e: Error) => setError(e.message));
+  };
 
   const load = useCallback(() => {
     api.transcript(session.id).then((m) => setTranscript(m ?? []), (e: Error) => setError(e.message));
@@ -53,7 +59,11 @@ export function ChatView({ api, session, onSessionChange }: Props) {
       const d = data as { sessionId?: string; event?: { type: string; [k: string]: unknown } } & Approval;
       if (type === "chat" && d.sessionId === session.id && d.event) {
         const ev = d.event;
-        if (ev.type === "delta") setStreamText((t) => t + String(ev.text ?? ""));
+        if (ev.type === "mode") {
+          // What the agent reports is the truth (it changes mode itself, e.g. on leaving plan mode).
+          if (typeof ev.mode === "string") setMode(ev.mode);
+          if (ev.error) setError(`Couldn't switch mode: ${String(ev.error)}`);
+        } else if (ev.type === "delta") setStreamText((t) => t + String(ev.text ?? ""));
         else if (ev.type === "message") {
           const m = ev.message as ChatMessage;
           setLiveMsgs((list) => (list.some((x) => x.id === m.id) ? list : [...list, m]));
@@ -74,8 +84,6 @@ export function ChatView({ api, session, onSessionChange }: Props) {
   }, [api, session.id, load, onSessionChange]);
 
   const messages = useMemo(() => mergeMessages(transcript ?? [], liveMsgs), [transcript, liveMsgs]);
-  const results = useMemo(() => resultsById(messages), [messages]);
-  const items = useMemo(() => toItems(messages), [messages]);
 
   useEffect(() => {
     if (stick.current) bottom.current?.scrollIntoView({ block: "end" });
@@ -95,7 +103,7 @@ export function ChatView({ api, session, onSessionChange }: Props) {
     setBusy(true);
     stick.current = true;
     try {
-      await api.chat({ sessionId: session.id, text, images: images.map((i) => ({ mediaType: i.mediaType, data: i.data })) });
+      await api.chat({ sessionId: session.id, text, images: images.map((i) => ({ mediaType: i.mediaType, data: i.data })), mode });
       onSessionChange();
     } catch (e) {
       setBusy(false);
@@ -143,17 +151,7 @@ export function ChatView({ api, session, onSessionChange }: Props) {
         ) : messages.length === 0 ? (
           <div className="empty">No messages yet.</div>
         ) : (
-          items.map((it, n) =>
-            it.kind === "msg" ? (
-              <Message key={it.m.id} m={it.m} results={results} />
-            ) : it.kind === "text" ? (
-              <div key={it.key} className="msg assistant">
-                <Markdown text={it.text} />
-              </div>
-            ) : (
-              <Steps key={it.key} tools={it.tools} thinking={it.thinking} results={results} live={busy && n === items.length - 1} />
-            ),
-          )
+          <Transcript messages={messages} busy={busy} />
         )}
         {streamText && (
           <div className="msg assistant">
@@ -181,6 +179,7 @@ export function ChatView({ api, session, onSessionChange }: Props) {
           slash={slash}
           prefill={prefill}
           draftKey={session.id}
+          mode={{ modes, value: mode, onChange: changeMode }}
         />
       ) : (
         <div className="terminal-banner muted">This conversation can't be continued from Agenters.</div>

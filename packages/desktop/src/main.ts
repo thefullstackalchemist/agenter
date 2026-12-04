@@ -4,7 +4,7 @@
  */
 import type { Beacon, RemoteEvent } from "@agenters/shared";
 import { describeBeacon, describe as describeRemote, worthNotifying } from "./remote-notify.js";
-import { app, BrowserWindow, Notification, shell } from "electron";
+import { app, BrowserWindow, globalShortcut, Notification, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -208,7 +208,12 @@ app.on("second-instance", () => openUi());
 // macOS: opening the app again from Finder, Launchpad or Spotlight while it is already running.
 app.on("activate", () => openUi());
 
+/** System-wide: talk to Agenters from any app. */
+const ASSISTANT_SHORTCUT = "CommandOrControl+Shift+Space";
+
 app.whenReady().then(async () => {
+  // Another app may own the shortcut; Agenters then just goes without it (⌘K still works inside).
+  if (!globalShortcut.register(ASSISTANT_SHORTCUT, () => openUi(undefined, "/agenters"))) console.warn(`Agenters: ${ASSISTANT_SHORTCUT} is taken by another app`);
   app.setAppUserModelId("dev.agenters.app");
   if (platform.isMac()) app.dock?.hide(); // menu-bar app
   client = new DaemonClient(ensureConfig(), { entry: path.join(here, "daemon.mjs"), uiDir, hookSource, packaged });
@@ -243,3 +248,4 @@ app.on("window-all-closed", () => {
   if (platform.isMac()) app.dock?.hide();
 });
 app.on("before-quit", () => client?.stop());
+app.on("will-quit", () => globalShortcut.unregisterAll());

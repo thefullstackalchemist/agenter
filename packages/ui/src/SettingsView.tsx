@@ -90,6 +90,11 @@ function ProviderForm({ api, saved, store, onSaved }: { api: Api; saved: Provide
           </button>
         ))}
       </div>
+      <p className="note">
+        <em>
+          Recommended: Ollama. It runs on your own machine or on-prem server, so PR comments, logs and code never leave your network, and there's no per-use cost. A small model with tool calling (e.g. qwen3:8b) is plenty for the harness.
+        </em>
+      </p>
 
       <label className="field">
         <span>Address</span>

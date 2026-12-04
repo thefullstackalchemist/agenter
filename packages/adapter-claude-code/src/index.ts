@@ -9,7 +9,7 @@ import { AGENT_ID, normalizeClaudeEvent } from "./normalize.js";
 import { collectClaudeAccess } from "./access.js";
 import { listHistorySessions, readClaudeTranscript } from "./history.js";
 import { listLiveClaude, stopLiveClaude } from "./live.js";
-import { claudeChat } from "./chat.js";
+import { CLAUDE_MODES, claudeChat } from "./chat.js";
 import { claudeContext } from "./context.js";
 import { claudeUsage } from "./usage.js";
 import { CLAUDE_BRAND } from "./brand.js";
@@ -107,7 +107,7 @@ export const claudeCodeAdapter: AgentAdapter = {
   access: { collect: (ctx) => collectClaudeAccess(ctx) },
   history: { listSessions: () => listHistorySessions(), readTranscript: (id) => readClaudeTranscript(id) },
   live: { listLive: () => listLiveClaude(), stop: (pid, t) => stopLiveClaude(pid, t) },
-  chat: { ...claudeChat, commands: CLAUDE_COMMANDS },
+  chat: { ...claudeChat, commands: CLAUDE_COMMANDS, modes: CLAUDE_MODES },
   context: claudeContext,
   usage: claudeUsage,
 };

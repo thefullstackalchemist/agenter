@@ -12,6 +12,7 @@ export function AgentGlyph({
   active = false,
   motion,
   className = "",
+  drained,
 }: {
   brand: AgentBrand;
   size?: number;
@@ -19,8 +20,16 @@ export function AgentGlyph({
   /** spin: working; breathe: waiting for you. */
   motion?: "spin" | "breathe";
   className?: string;
+  /** Share used, 0–100: drawn grey from the top, the rest in the brand colour (a draining quota). */
+  drained?: number;
 }) {
   const style = { width: size, height: size, "--agent-color": brand.color } as CSSProperties;
+  if (drained !== undefined) {
+    const used = Math.min(100, Math.max(0, drained));
+    style.backgroundColor = "transparent";
+    // Like a battery: the used part is a faint outline of the logo, what's left is solid brand colour.
+    style.backgroundImage = `linear-gradient(to bottom, color-mix(in srgb, var(--gray) 28%, transparent) ${used}%, var(--agent-color, var(--accent)) ${used}%)`;
+  }
   const cls = `agent-glyph ${active ? "active" : ""} ${motion ?? ""} ${className}`;
   if (!brand.icon)
     return (
