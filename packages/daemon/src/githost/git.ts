@@ -63,8 +63,10 @@ export async function findClones(dirs: string[], host: string, repo: string): Pr
   await Promise.all(
     [...new Set(dirs)].filter((d) => fs.existsSync(path.join(d, ".git"))).map(async (dir) => {
       try {
-        for (const line of (await git(dir, ["remote", "-v"], 5000)).split("\n")) {
-          const [name, url] = line.split(/\s+/);
+        // The configured URLs, not `git remote -v`, which shows them after insteadOf rewrites.
+        for (const line of (await git(dir, ["config", "--get-regexp", "^remote\\..*\\.url$"], 5000)).split("\n")) {
+          const [key, url] = line.split(/\s+/);
+          const name = key?.replace(/^remote\./, "").replace(/\.url$/, "");
           const p = url && parseRemoteUrl(url);
           if (name && p && p.host === host && p.repo.toLowerCase() === want) {
             out.push({ path: dir, remote: name });

@@ -4,6 +4,7 @@ import type { ChatAttachment } from "@agenters/core";
 import type { DaemonContext } from "../context.js";
 import { HttpError, jsonBody } from "../http.js";
 import type { Router } from "../router.js";
+import { defaultChatAgent, sendToSession } from "../services/chat-send.js";
 
 // Chat messages can carry images (up to MAX_IMAGES of IMAGE_MAX_BYTES each, base64 adds ~1/3).
 const MAX_CHAT_BODY = 40 * 1024 * 1024;
@@ -26,7 +27,7 @@ export function parseAttachments(v: unknown): ChatAttachment[] {
 
 export function chatRoutes(r: Router, ctx: DaemonContext) {
   const { store, chats } = ctx;
-  const defaultAgent = () => [...ctx.adapters.values()].find((a) => a.chat)?.id;
+  const defaultAgent = () => defaultChatAgent(ctx);
 
   r.post("/api/chat", async ({ req }) => {
     const body = await jsonBody<{ sessionId?: string; agent?: string; cwd?: string; text?: string; images?: unknown }>(req, MAX_CHAT_BODY);
@@ -36,25 +37,7 @@ export function chatRoutes(r: Router, ctx: DaemonContext) {
     if (body.sessionId) {
       const s = store.getSession(body.sessionId);
       if (!s) throw new HttpError(404, "no such session");
-      if (s.kind !== "session") throw new HttpError(400, "open the parent session to chat");
-      if (!chats.find(s.id)) {
-        const live = ctx.live.forSession(s);
-        if (live) throw new HttpError(409, "This chat is open in a terminal.", { live: { pid: live.pid } });
-      }
-      if (!s.cwd) throw new HttpError(400, "session has no working directory");
-      let cwd = s.cwd;
-      let message = text;
-      // A chat from a variant whose copy was converged or discarded: reopen the variant (a new copy on its
-      // branch) and continue there, with the same conversation.
-      const variant = ctx.variants.forPath(s.cwd);
-      if (variant && !chats.find(s.id) && !fs.existsSync(s.cwd)) {
-        const v = await ctx.variants.reopen(variant.id);
-        cwd = v.path;
-        message = `[Agenters: this conversation continues in a fresh copy of the project at ${v.path}, on branch ${v.branch}. Paths earlier in this conversation pointed to a copy that no longer exists; use this folder now.]\n\n${text}`;
-      }
-      const runKey = chats.send({ agent: s.agent, text: message, attachments, cwd, rowId: s.id, resumeExternalId: s.external_id });
-      ctx.drivenSessions.add(s.id);
-      return { runKey, sessionId: s.id };
+      return sendToSession(ctx, s, text, { attachments });
     }
     const cwd = typeof body.cwd === "string" ? body.cwd : "";
     if (!cwd || !path.isAbsolute(cwd) || !fs.existsSync(cwd)) throw new HttpError(400, "cwd must be an existing absolute folder");

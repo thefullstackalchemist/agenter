@@ -116,6 +116,7 @@ export function HandoffActions({ api, e }: { api: Api; e: RemoteEvent }) {
   const verb = VERB[e.type];
   if (!verb || e.self) return null;
   const h = e.handoff;
+  if (h?.auto && h.variantId) return <AutoFixStatus api={api} e={e} />;
   const branch = e.pr?.branch ?? e.ci?.branch;
   return (
     <HandoffControls
@@ -164,5 +165,44 @@ function ClonePicker({ api, e, folder, setFolder }: { api: Api; e: RemoteEvent; 
       {!known && <input className="mono" value={folder} onChange={(x) => setFolder(x.target.value)} placeholder="/Users/you/code/repo" />}
       {clones?.length === 0 && <small className="help">No project in Agenters is a clone of {e.repo} yet. Enter the folder where you cloned it.</small>}
     </label>
+  );
+}
+
+/** An event a repo patrol is fixing in a variant: open the chat, then push and converge. */
+function AutoFixStatus({ api, e }: { api: Api; e: RemoteEvent }) {
+  const h = e.handoff!;
+  const [state, setState] = useState<"idle" | "busy" | "done">("idle");
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="handoff">
+      <div className="row">
+        <span className="auto-tag">Auto-fix</span>
+        <span className="muted small">
+          in a variant of <code>{h.pushTo}</code>
+        </span>
+        {h.sessionId && <a href={`#/s/${encodeURIComponent(h.sessionId)}`}>Open the chat →</a>}
+        {state === "done" ? (
+          <span className="ok-text">Pushed to {h.pushTo} and converged</span>
+        ) : (
+          <button
+            disabled={state === "busy"}
+            onClick={async () => {
+              setState("busy");
+              setError(null);
+              try {
+                await api.convergeVariant(h.variantId!, true);
+                setState("done");
+              } catch (err) {
+                setError((err as Error).message);
+                setState("idle");
+              }
+            }}
+          >
+            {state === "busy" ? "Pushing…" : `Push to ${h.pushTo} & converge`}
+          </button>
+        )}
+      </div>
+      {error && <div className="chat-error">{error}</div>}
+    </div>
   );
 }

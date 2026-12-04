@@ -6,10 +6,10 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { GIT_HOSTS, readJson, redactString, writeJson, type ConnectionInfo, type GitHostKind, type RemoteEvent, type SecretStore } from "@agenters/core";
+import { GIT_HOSTS, readJson, redactString, writeJson, type ConnectionInfo, type GitHostKind, type RemoteEvent, type RepoPatrol, type SecretStore } from "@agenters/core";
 import { BitbucketCloudHost, bitbucketInterval } from "./bitbucket.js";
 import { GitHubHost } from "./github.js";
-import type { GitHost, GitHostCredentials } from "./types.js";
+import type { FailureLog, GitHost, GitHostCredentials } from "./types.js";
 
 interface StoredConnection {
   id: string;
@@ -25,6 +25,7 @@ interface StoredConnection {
   lastPoll?: { at: string; ok: boolean; error?: string };
   /** Local clone chosen for a repo ("owner/name" → folder), remembered for the next hand-off. */
   localPaths?: Record<string, string>;
+  patrols?: Record<string, RepoPatrol>;
 }
 
 const REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
@@ -55,6 +56,9 @@ export class ConnectionsService {
     private hostFor: typeof createHost = createHost,
     private now: () => number = Date.now,
   ) {}
+
+  /** Called with each check's new events from others (not the first backfill); automation hooks in here. */
+  onFresh?: (events: RemoteEvent[]) => void;
 
   // ---- connections
 
@@ -131,6 +135,23 @@ export class ConnectionsService {
     return this.info(c);
   }
 
+  /** Set or clear one repo's auto-fix rule. Only watched repos can have one. */
+  setPatrol(id: string, repo: string, rule: RepoPatrol | null): ConnectionInfo | undefined {
+    const c = this.update(id, (c) => {
+      if (!c.repos.includes(repo)) throw new Error(`${repo} isn't watched by this connection`);
+      const rest = { ...c.patrols };
+      delete rest[repo];
+      c.patrols = rule ? { ...rest, [repo]: rule } : rest;
+    });
+    if (!c) return undefined;
+    this.changed();
+    return this.info(c);
+  }
+
+  patrolFor(id: string, repo: string): RepoPatrol | undefined {
+    return this.readAll().find((c) => c.id === id)?.patrols?.[repo];
+  }
+
   remove(id: string): boolean {
     const all = this.readAll();
     const next = all.filter((c) => c.id !== id);
@@ -163,13 +184,27 @@ export class ConnectionsService {
 
   /** Record (or update) the hand-off of an event to a coding agent. */
   setHandoff(id: string, handoff: RemoteEvent["handoff"]) {
+    this.updateEvent(id, (e) => Object.assign(e, { handoff, read: true, autoSkipped: undefined }));
+  }
+
+  updateEvent(id: string, fn: (e: RemoteEvent) => void) {
     const list = this.readEvents();
     const e = list.find((x) => x.id === id);
     if (!e) return;
-    e.handoff = handoff;
-    e.read = true;
+    fn(e);
     this.writeEvents(list);
     this.broadcast("remote.read", { unread: this.unreadCount() });
+  }
+
+  /** For a failed CI event: the failed steps and the end of their log (secrets redacted), or why it couldn't be fetched. */
+  async failureLog(ev: RemoteEvent): Promise<{ log?: FailureLog; logError?: string }> {
+    if (ev.type !== "ci.failed") return {};
+    try {
+      const log = await this.host(ev.connectionId).failureLog?.(ev.repo, ev);
+      return { log: log && { steps: log.steps, log: redactString(log.log) } };
+    } catch (e) {
+      return { logError: (e as Error).message };
+    }
   }
 
   private readEvents(): RemoteEvent[] {
@@ -235,7 +270,10 @@ export class ConnectionsService {
         const fresh = this.ingest(events, !cursor);
         added += fresh.length;
         const notify = cursor ? fresh.filter((e) => !e.self) : [];
-        if (notify.length) this.broadcast("remote", { events: notify, unread: this.unreadCount() });
+        if (notify.length) {
+          this.broadcast("remote", { events: notify, unread: this.unreadCount() });
+          this.onFresh?.(notify);
+        }
         this.update(id, (x) => void (x.cursors[repo] = new Date(started).toISOString()));
       }
     } catch (e) {

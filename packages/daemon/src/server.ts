@@ -17,6 +17,7 @@ import { scoutRoutes } from "./routes/scouts.js";
 import { patrolRoutes } from "./routes/patrols.js";
 import { PatrolService } from "./scouts/patrols.js";
 import { VariantService } from "./variants.js";
+import { AutoFix } from "./githost/autofix.js";
 import { variantRoutes } from "./routes/variants.js";
 import { setVariantResolver } from "./services/projects.js";
 import { sessionRoutes } from "./routes/sessions.js";
@@ -175,6 +176,8 @@ export function createDaemon(opts: DaemonOptions) {
   approvalRoutes(router, ctx);
   miscRoutes(router, ctx);
   settingsRoutes(router, ctx);
+  const autofix = new AutoFix(ctx, log);
+  connections.onFresh = (events) => void autofix.handle(events);
   scoutRoutes(router, ctx);
   patrolRoutes(router, ctx);
   variantRoutes(router, ctx);

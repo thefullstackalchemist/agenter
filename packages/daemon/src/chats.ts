@@ -49,6 +49,11 @@ export class ChatManager {
     return new Set([...this.byKey.values()].map((a) => a.run.pid).filter((p): p is number => !!p));
   }
 
+  /** The session a run belongs to, once the agent has reported it. */
+  sessionOf(runKey: string): string | undefined {
+    return this.byKey.get(runKey)?.rowId;
+  }
+
   find(rowId: string): Active | undefined {
     return [...this.byKey.values()].find((a) => a.rowId === rowId);
   }
@@ -58,11 +63,15 @@ export class ChatManager {
     return { active: !!a, busy: !!a?.busy };
   }
 
-  /** Send to an existing run, or start one (resuming `resumeExternalId` when given). Returns the run key. */
-  send(opts: { agent: string; text: string; attachments?: ChatAttachment[]; cwd: string; rowId?: string; resumeExternalId?: string }): string {
+  /**
+   * Send to an existing run, or start one (resuming `resumeExternalId` when given). Returns the run key.
+   * `allowTools` are approved without asking for this run (automation: file edits inside a variant copy).
+   */
+  send(opts: { agent: string; text: string; attachments?: ChatAttachment[]; cwd: string; rowId?: string; resumeExternalId?: string; allowTools?: string[] }): string {
     const sent = { type: "user_sent", text: opts.text, images: opts.attachments?.length ?? 0 };
     const existing = opts.rowId ? this.find(opts.rowId) : undefined;
     if (existing) {
+      for (const t of opts.allowTools ?? []) existing.allowTools.add(t);
       existing.busy = true;
       existing.lastActivity = Date.now();
       existing.run.send(opts.text, opts.attachments);
@@ -74,7 +83,7 @@ export class ChatManager {
     const avail = adapter.chat.available();
     if (!avail.ok) throw new Error(avail.reason);
     const run = adapter.chat.start({ cwd: opts.cwd, resumeSessionId: opts.resumeExternalId, prompt: opts.text, attachments: opts.attachments });
-    const active: Active = { runKey: crypto.randomUUID(), agent: opts.agent, rowId: opts.rowId, run, busy: true, lastActivity: Date.now(), abort: new AbortController(), allowTools: new Set(), allowAll: false };
+    const active: Active = { runKey: crypto.randomUUID(), agent: opts.agent, rowId: opts.rowId, run, busy: true, lastActivity: Date.now(), abort: new AbortController(), allowTools: new Set(opts.allowTools), allowAll: false };
     this.byKey.set(active.runKey, active);
     this.broadcast("chat", { runKey: active.runKey, sessionId: active.rowId, event: sent });
     run.on((ev) => this.onEvent(active, ev));

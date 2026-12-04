@@ -26,3 +26,15 @@ When the chat is done, **Converge** (or **Converge & push**):
 ## Continue a converged chat
 
 Send a message to a variant's chat after its copy is gone, and Agenters makes a fresh copy on the variant's branch and resumes the same conversation there. The agent is told where it is now. Your other chats and your checkout are not affected.
+
+## Repo patrols (auto-fix)
+
+In **Settings → Connections → Auto-fix**, turn auto-fix on per repo, and pick which events count: failed pipelines, comments, reviews, merge conflicts. Repos you don't turn on are only watched.
+
+When one of those events happens on **your own PR**, an agent fixes it in a variant of the PR branch and commits:
+
+- **Trusted commenters only.** Comments and reviews start a fix only when their author is on the repo's trusted list, because anyone can comment on a public repo.
+- **File edits only, without asking.** Inside the variant the agent may edit files freely. Commands such as tests and git still ask you.
+- **One variant per PR branch.** A later event on the same branch goes to the same chat as a message, so the agent keeps its context.
+- **At most two fixes at a time.** Anything over the limit is listed in Activity with the reason, for you to hand off by hand.
+- **You push.** The Activity row has **Open the chat** and **Push to <branch> & converge**.

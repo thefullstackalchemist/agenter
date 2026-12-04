@@ -1,4 +1,4 @@
-import type { ConnectionInfo, GitHostKind, GitHostKindInfo, RemoteEvent, RepoRef } from "@agenters/shared";
+import type { ConnectionInfo, GitHostKind, GitHostKindInfo, RemoteEvent, RepoPatrol, RepoRef } from "@agenters/shared";
 export type { ConnectionInfo, GitHostKind, GitHostKindInfo, RemoteEvent, RepoRef };
 import type { AgentBrand, Beacon, VariantInfo, PatrolInfo, PatrolRun, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState } from "@agenters/shared";
 export type { AgentBrand, Beacon, VariantInfo, PatrolInfo, PatrolRun, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState };
@@ -314,6 +314,9 @@ export class Api {
     return this.req<{ ok: boolean; branch: string; commits: number; prUrl?: string }>(`/api/beacons/${encodeURIComponent(id)}/push`, { method: "POST" });
   }
 
+  setRepoPatrol(connectionId: string, repo: string, rule: RepoPatrol | null) {
+    return this.req<{ connection: ConnectionInfo }>(`/api/connections/${encodeURIComponent(connectionId)}/patrols`, { method: "PUT", body: JSON.stringify({ repo, rule }) });
+  }
   eventClones(id: string) {
     return this.req<{ clones: { path: string; remote: string }[]; remembered: string | null }>(`/api/remote-events/${encodeURIComponent(id)}/clones`);
   }
