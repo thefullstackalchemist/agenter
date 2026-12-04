@@ -6,7 +6,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { GIT_HOSTS, redactString, type ConnectionInfo, type GitHostKind, type RemoteEvent, type SecretStore } from "@agenters/core";
+import { GIT_HOSTS, readJson, redactString, writeJson, type ConnectionInfo, type GitHostKind, type RemoteEvent, type SecretStore } from "@agenters/core";
 import { BitbucketCloudHost, bitbucketInterval } from "./bitbucket.js";
 import { GitHubHost } from "./github.js";
 import type { GitHost, GitHostCredentials } from "./types.js";
@@ -59,19 +59,11 @@ export class ConnectionsService {
   // ---- connections
 
   private readAll(): StoredConnection[] {
-    try {
-      const v = JSON.parse(fs.readFileSync(this.file, "utf8"));
-      return Array.isArray(v) ? v : [];
-    } catch {
-      return [];
-    }
+    return readJson<StoredConnection[]>(this.file, []);
   }
 
   private writeAll(list: StoredConnection[]) {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(list, null, 2) + "\n", { mode: process.platform === "win32" ? undefined : 0o600 });
-    fs.renameSync(tmp, this.file);
+    writeJson(this.file, list);
   }
 
   private update(id: string, fn: (c: StoredConnection) => void) {
@@ -181,19 +173,11 @@ export class ConnectionsService {
   }
 
   private readEvents(): RemoteEvent[] {
-    try {
-      const v = JSON.parse(fs.readFileSync(this.eventsFile, "utf8"));
-      return Array.isArray(v) ? v : [];
-    } catch {
-      return [];
-    }
+    return readJson<RemoteEvent[]>(this.eventsFile, []);
   }
 
   private writeEvents(list: RemoteEvent[]) {
-    fs.mkdirSync(path.dirname(this.eventsFile), { recursive: true });
-    const tmp = `${this.eventsFile}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(list.slice(0, MAX_EVENTS)), { mode: process.platform === "win32" ? undefined : 0o600 });
-    fs.renameSync(tmp, this.eventsFile);
+    writeJson(this.eventsFile, list.slice(0, MAX_EVENTS), { pretty: false });
   }
 
   events(filter: { repo?: string; type?: string; unread?: boolean; limit?: number } = {}): RemoteEvent[] {

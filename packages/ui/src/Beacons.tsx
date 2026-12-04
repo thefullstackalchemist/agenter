@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Api, Beacon } from "./api";
-import { useAgents } from "./agents";
-import { setDraft } from "./chat/Composer";
+import { HandoffControls } from "./Handoff";
 import { shortPath, timeAgo } from "./format";
 import { goScout } from "./scouts/routes";
 
@@ -71,84 +70,17 @@ function BeaconRow({ api, b }: { api: Api; b: Beacon }) {
 }
 
 function BeaconHandoff({ api, b }: { api: Api; b: Beacon }) {
-  const agent = useAgents().list.find((a) => a.capabilities.chat);
-  const [open, setOpen] = useState(false);
-  const [isolated, setIsolated] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [pushed, setPushed] = useState<{ branch: string; prUrl?: string } | null>(null);
-  if (!agent) return null;
   const h = b.handoff;
-  const run = async (fn: () => Promise<void>) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await fn();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
-    <div className="handoff">
-      <div className="row">
-        <button className="primary" onClick={() => setOpen(!open)} aria-expanded={open}>
-          {h ? "Hand off again…" : `Fix with ${agent.displayName}…`}
-        </button>
-        {h && (
-          <span className="muted small" title={h.cwd}>
-            Handed off · {h.worktree ? `isolated copy on ${h.branch}` : `your folder ${shortPath(h.cwd)}`}
-          </span>
-        )}
-        {h?.worktree && !h.pushedAt && !pushed && (
-          <button disabled={busy} onClick={() => run(async () => setPushed(await api.pushBeacon(b.id)))}>
-            {busy ? "Pushing…" : "Push branch"}
-          </button>
-        )}
-        {(pushed || h?.pushedAt) && <span className="ok-text">Pushed {pushed?.branch ?? h?.branch}</span>}
-        {pushed?.prUrl && (
-          <a href={pushed.prUrl} target="_blank" rel="noreferrer">
-            Open a PR →
-          </a>
-        )}
-      </div>
-      {error && <div className="chat-error">{error}</div>}
-      {open && (
-        <div className="form sub-form">
-          <label className="check">
-            <input type="radio" checked={isolated} onChange={() => setIsolated(true)} />
-            <span>
-              <strong>Isolated copy (recommended).</strong> A new branch from the commit {shortPath(b.project)} is on, in a separate git worktree. Your checkout and uncommitted work stay untouched; you push the branch from here.
-            </span>
-          </label>
-          <label className="check">
-            <input type="radio" checked={!isolated} onChange={() => setIsolated(false)} />
-            <span>
-              <strong>Work in my folder as-is.</strong> {agent.displayName} works in {shortPath(b.project)}.
-            </span>
-          </label>
-          <div className="row">
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  const r = await api.prepareBeacon(b.id, isolated);
-                  setDraft("new-chat", r.prompt);
-                  location.hash = `/new/${encodeURIComponent(r.cwd)}`;
-                })
-              }
-            >
-              {busy ? "Preparing…" : "Prepare chat"}
-            </button>
-            <button className="ghost" onClick={() => setOpen(false)}>
-              Cancel
-            </button>
-            <span className="muted small">You'll see the task before anything is sent.</span>
-          </div>
-        </div>
-      )}
-    </div>
+    <HandoffControls
+      verb="Fix"
+      handedOff={h && (h.worktree ? `isolated copy on ${h.branch}` : `your folder ${shortPath(h.cwd)}`)}
+      pushLabel={h?.worktree ? "Push branch" : undefined}
+      pushedTo={h?.pushedAt ? h.branch : undefined}
+      isolatedHelp={<>A new branch from the commit {shortPath(b.project)} is on, in a separate git worktree. Your checkout and uncommitted work stay untouched; you push the branch from here.</>}
+      folderHelp={<>The agent works in {shortPath(b.project)}.</>}
+      prepare={(isolated) => api.prepareBeacon(b.id, isolated)}
+      push={() => api.pushBeacon(b.id)}
+    />
   );
 }

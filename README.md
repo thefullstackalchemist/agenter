@@ -67,6 +67,10 @@ conversation starts fresh. See [docs/SCOUTS.md](docs/SCOUTS.md).
 **Connections** watch GitHub and Bitbucket Cloud repos for PR comments, reviews and pipeline results
 (read-only), shown under **Activity**. See [docs/CONNECTIONS.md](docs/CONNECTIONS.md).
 
+**Variants** let several chats work on the same repo in parallel: each runs in an instant, perishable copy
+of the project on its own branch, listed under the original project. Converge brings the branch back and
+deletes the copy. See [docs/VARIANTS.md](docs/VARIANTS.md).
+
 **Settings → Harness model** configures the model that will orchestrate automation: Ollama (local) or
 OpenRouter (cloud, explicit opt-in). API keys are stored in the macOS Keychain.
 

@@ -15,6 +15,9 @@ export function NewChat({ api, projects, project }: { api: Api; projects: Projec
   const [agentId, setAgentId] = useState<string | undefined>();
   const agent = chatAgents.find((a) => a.id === agentId) ?? chatAgents[0];
   const name = agent?.displayName ?? "The agent";
+  const [asVariant, setAsVariant] = useState(false);
+  const [branch, setBranch] = useState("");
+  const [start, setStart] = useState<"head" | "default">("head");
 
   useEffect(() => {
     if (!starting) return;
@@ -61,6 +64,27 @@ export function NewChat({ api, projects, project }: { api: Api; projects: Projec
           </select>
         </label>
       )}
+      <label className="check variant-opt">
+        <input type="checkbox" checked={asVariant} onChange={(e) => setAsVariant(e.target.checked)} />
+        <span>
+          <strong>Run in a new variant.</strong> A separate copy of the project on its own branch, so this chat can work in parallel with others. It's listed under this project; converge it when you're done.
+        </span>
+      </label>
+      {asVariant && (
+        <div className="row variant-fields">
+          <label className="field">
+            <span>New branch</span>
+            <input className="mono" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="fix/login-redirect" />
+          </label>
+          <label className="field">
+            <span>Start from</span>
+            <select value={start} onChange={(e) => setStart(e.target.value as "head" | "default")}>
+              <option value="head">The project's current commit</option>
+              <option value="default">The remote's default branch (fetched)</option>
+            </select>
+          </label>
+        </div>
+      )}
       <p className="note">{name} runs in this folder with your usual login, settings and MCP servers. Permission prompts appear here as Approve / Deny.</p>
       {starting && !error && <div className="working">Starting {name}…</div>}
       {error && <div className="chat-error">{error}</div>}
@@ -76,7 +100,12 @@ export function NewChat({ api, projects, project }: { api: Api; projects: Projec
               throw new Error("no folder");
             }
             try {
-              const r = await api.chat({ cwd, agent: agent?.id, text, images: images.map((i) => ({ mediaType: i.mediaType, data: i.data })) });
+              let dir = cwd;
+              if (asVariant) {
+                if (!branch.trim()) throw new Error("Name the variant's branch.");
+                dir = (await api.createVariant({ project: cwd, branch: branch.trim(), start })).path;
+              }
+              const r = await api.chat({ cwd: dir, agent: agent?.id, text, images: images.map((i) => ({ mediaType: i.mediaType, data: i.data })) });
               setStarting(r.runKey);
             } catch (e) {
               setError((e as Error).message);

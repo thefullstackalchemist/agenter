@@ -8,7 +8,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { isMac, isWindows } from "./index.js";
+import { isMac, isWindows, privateFileMode } from "./index.js";
 
 export interface SecretStore {
   readonly kind: "keychain" | "file";
@@ -65,7 +65,7 @@ class FileStore implements SecretStore {
   private write(all: Record<string, string>) {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: isWindows() ? undefined : 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: privateFileMode() });
     fs.renameSync(tmp, this.file);
   }
   get(account: string) {

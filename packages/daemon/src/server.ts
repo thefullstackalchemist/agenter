@@ -16,6 +16,9 @@ import { ConnectionsService } from "./githost/service.js";
 import { scoutRoutes } from "./routes/scouts.js";
 import { patrolRoutes } from "./routes/patrols.js";
 import { PatrolService } from "./scouts/patrols.js";
+import { VariantService } from "./variants.js";
+import { variantRoutes } from "./routes/variants.js";
+import { setVariantResolver } from "./services/projects.js";
 import { sessionRoutes } from "./routes/sessions.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { ScoutManager } from "./scouts/manager.js";
@@ -90,6 +93,8 @@ export function createDaemon(opts: DaemonOptions) {
   connections.start(opts.connectionsTickMs ?? 15_000);
   const patrols = new PatrolService(path.join(paths.home, "patrols.json"), path.join(paths.dataDir, "beacons.json"), scoutStore, scouts, broadcast, log);
   patrols.start(opts.patrolsTickMs ?? 30_000);
+  const variants = new VariantService(path.join(paths.home, "variants.json"), () => opts.config.variantsRoot ?? path.join(paths.home, "variants"), broadcast, log);
+  setVariantResolver((cwd) => variants.forPath(cwd)?.project);
   const usage = new UsageService(adapters, (u) => broadcast("usage", u), opts.usagePollMs ?? 3 * 60_000, () => clients.size > 0);
 
   function decorate(s: SessionRow): DecoratedSession {
@@ -121,6 +126,7 @@ export function createDaemon(opts: DaemonOptions) {
     scouts,
     connections,
     patrols,
+    variants,
     drivenSessions: new Set(),
     decorate,
     syncHistory: () => {
@@ -171,6 +177,7 @@ export function createDaemon(opts: DaemonOptions) {
   settingsRoutes(router, ctx);
   scoutRoutes(router, ctx);
   patrolRoutes(router, ctx);
+  variantRoutes(router, ctx);
   connectionRoutes(router, ctx);
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {

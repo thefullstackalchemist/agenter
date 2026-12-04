@@ -9,6 +9,7 @@ import { ChangesView } from "./ChangesView";
 import { ContextView } from "./ContextView";
 import { ProjectPill } from "./ProjectPill";
 import { go } from "./App";
+import { useVariantFor, VariantBar } from "./Variants";
 
 type Tab = "chat" | "changes" | "timeline" | "context";
 const TAB_LABEL: Record<Tab, string> = { chat: "Chat", changes: "Changes", timeline: "Timeline", context: "Context" };
@@ -19,6 +20,7 @@ export function SessionView({ api, id, tick, onChanged }: { api: Api; id: string
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("chat");
   const [showInfo, setShowInfo] = useState(false);
+  const { variant, reload: reloadVariant } = useVariantFor(api, detail?.session.project_dir ?? null, detail?.session.cwd ?? null);
 
   const load = useCallback(() => {
     api.session(id).then(
@@ -93,6 +95,7 @@ export function SessionView({ api, id, tick, onChanged }: { api: Api; id: string
             )}
           </dl>
         )}
+        {variant && <VariantBar api={api} variant={variant} onChanged={reloadVariant} />}
         <nav className="tabs" role="tablist">
           {tabs.map((t) => (
             <button key={t} role="tab" aria-selected={active === t} className={`tab ${active === t ? "active" : ""}`} onClick={() => setTab(t)}>

@@ -4,6 +4,7 @@ export * from "./redact.js";
 export * from "./paths.js";
 export * from "./config.js";
 export * from "./git.js";
+export * from "./json-file.js";
 export * from "./store.js";
 export * from "./chat.js";
 export * from "@agenters/shared";

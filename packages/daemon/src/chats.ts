@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import { projectDirFor } from "./services/projects.js";
+import { readGitBranch } from "@agenters/core";
 import type { AgentAdapter, ApprovalDecision, ChatAttachment, ChatRun, ChatStreamEvent, Store } from "@agenters/core";
 import type { ApprovalAnswer, ApprovalSubject } from "./approvals.js";
 
@@ -93,6 +95,16 @@ export class ChatManager {
     return true;
   }
 
+  /** Close a run and forget it right away, so the next message starts a fresh one (e.g. in a new folder). */
+  release(rowId: string): boolean {
+    const a = this.find(rowId);
+    if (!a) return false;
+    a.abort.abort();
+    a.run.close();
+    this.byKey.delete(a.runKey);
+    return true;
+  }
+
   closeAll(): void {
     clearInterval(this.timer);
     for (const a of this.byKey.values()) a.run.close();
@@ -105,7 +117,7 @@ export class ChatManager {
       a.rowId = `${a.agent}:${ev.sessionId}`;
       const now = new Date().toISOString();
       // Create the row right away so the UI can open it before the first hook event lands.
-      this.store.upsertHistorySession({ id: a.rowId, agent: a.agent, externalId: ev.sessionId, cwd: ev.cwd, startedAt: now, lastSeen: now, origin: "agenters" });
+      this.store.upsertHistorySession({ id: a.rowId, agent: a.agent, externalId: ev.sessionId, cwd: ev.cwd, projectDir: projectDirFor(ev.cwd), gitBranch: readGitBranch(ev.cwd), startedAt: now, lastSeen: now, origin: "agenters" });
       this.broadcast("session", this.store.getSession(a.rowId));
     }
     if (ev.type === "permission") void this.onPermission(a, ev);

@@ -160,3 +160,28 @@ export interface BeaconHandoff {
   baseSha?: string;
   pushedAt?: string;
 }
+
+// ---- Variants: parallel branches in perishable project copies
+
+export type VariantStatus = "active" | "converged" | "discarded";
+
+export interface VariantInfo {
+  id: string;
+  /** The original project (git root) the variant belongs to; its chats are listed there. */
+  project: string;
+  /** The perishable copy. Gone once converged or discarded (reopening makes a new one). */
+  path: string;
+  /** Earlier copies of a reopened variant, so their chats still map to the project. */
+  pastPaths?: string[];
+  branch: string;
+  /** Branch the project was on, and the commit the variant started from. */
+  from?: string;
+  baseSha: string;
+  createdAt: string;
+  status: VariantStatus;
+  closedAt?: string;
+  /** Remote branch it was pushed to on converge. */
+  pushedTo?: string;
+  /** Live state of the copy, when asked for. */
+  state?: { exists: boolean; dirty: string[]; ahead: number };
+}

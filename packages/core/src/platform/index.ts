@@ -150,3 +150,26 @@ export function findExecutable(name: string, extraDirs: string[] = []): string |
 }
 
 export { createSecretStore, type SecretStore } from "./secrets.js";
+
+/**
+ * Copy a folder fast. macOS: an APFS clone (`cp -c`), instant and sharing disk blocks until files change;
+ * falls back to a normal copy on volumes without clones. Linux: reflink when the filesystem supports it.
+ * Windows: a normal recursive copy.
+ */
+export async function cloneDir(src: string, dst: string, platform: Platform = currentPlatform()): Promise<void> {
+  const { execFile } = await import("node:child_process");
+  const run = (cmd: string, args: string[]) =>
+    new Promise<void>((resolve, reject) =>
+      execFile(cmd, args, { timeout: 30 * 60_000, maxBuffer: 1_000_000 }, (err, _o, stderr) => (err ? reject(new Error((stderr || err.message).trim())) : resolve())),
+    );
+  if (platform === "darwin") {
+    try {
+      return await run("cp", ["-c", "-R", src, dst]);
+    } catch {
+      fs.rmSync(dst, { recursive: true, force: true });
+      return run("cp", ["-R", src, dst]);
+    }
+  }
+  if (platform === "linux") return run("cp", ["-R", "--reflink=auto", src, dst]);
+  await fs.promises.cp(src, dst, { recursive: true, verbatimSymlinks: true });
+}

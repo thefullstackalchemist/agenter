@@ -5,7 +5,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { redact, type ChatMessage, type ScoutConversationSummary, type ScoutInfo, type SecretStore } from "@agenters/core";
+import { platform, readJson, redact, writeJson, type ChatMessage, type ScoutConversationSummary, type ScoutInfo, type SecretStore } from "@agenters/core";
 import { activeFields, kitById, parseKeyValues, withDefaults } from "./kits.js";
 import { scrub } from "./probe.js";
 
@@ -23,7 +23,7 @@ export interface ScoutFile {
 }
 
 const ID_RE = /^[a-z0-9-]{1,64}$/;
-const PRIVATE = process.platform === "win32" ? undefined : 0o600;
+const PRIVATE = platform.privateFileMode();
 
 type LogLine =
   | { type: "meta"; scoutId: string; title: string; startedAt: string }
@@ -64,11 +64,7 @@ export class ScoutStore {
   }
 
   read(id: string): ScoutFile | undefined {
-    try {
-      return JSON.parse(fs.readFileSync(this.file(id), "utf8")) as ScoutFile;
-    } catch {
-      return undefined;
-    }
+    return readJson<ScoutFile | undefined>(this.file(id), undefined, (v) => !!v && typeof v === "object");
   }
 
   get(id: string): ScoutInfo | undefined {
@@ -133,10 +129,7 @@ export class ScoutStore {
       if (v === null || v === "") this.secrets.delete(this.account(id, k));
       else this.secrets.set(this.account(id, k), v);
     }
-    fs.mkdirSync(this.dir, { recursive: true });
-    const tmp = `${this.file(id)}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(file, null, 2) + "\n", { mode: PRIVATE });
-    fs.renameSync(tmp, this.file(id));
+    writeJson(this.file(id), file);
     return this.get(id)!;
   }
 

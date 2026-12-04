@@ -42,7 +42,17 @@ export function chatRoutes(r: Router, ctx: DaemonContext) {
         if (live) throw new HttpError(409, "This chat is open in a terminal.", { live: { pid: live.pid } });
       }
       if (!s.cwd) throw new HttpError(400, "session has no working directory");
-      const runKey = chats.send({ agent: s.agent, text, attachments, cwd: s.cwd, rowId: s.id, resumeExternalId: s.external_id });
+      let cwd = s.cwd;
+      let message = text;
+      // A chat from a variant whose copy was converged or discarded: reopen the variant (a new copy on its
+      // branch) and continue there, with the same conversation.
+      const variant = ctx.variants.forPath(s.cwd);
+      if (variant && !chats.find(s.id) && !fs.existsSync(s.cwd)) {
+        const v = await ctx.variants.reopen(variant.id);
+        cwd = v.path;
+        message = `[Agenters: this conversation continues in a fresh copy of the project at ${v.path}, on branch ${v.branch}. Paths earlier in this conversation pointed to a copy that no longer exists; use this folder now.]\n\n${text}`;
+      }
+      const runKey = chats.send({ agent: s.agent, text: message, attachments, cwd, rowId: s.id, resumeExternalId: s.external_id });
       ctx.drivenSessions.add(s.id);
       return { runKey, sessionId: s.id };
     }

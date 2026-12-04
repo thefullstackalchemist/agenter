@@ -103,6 +103,18 @@ export async function protectedBranches(clone: string, remote: string): Promise<
   return new Set(["main", "master", await defaultBranch(clone, remote)]);
 }
 
+/** Text made safe for a folder or branch-name part: "Fix CI: main" → "Fix-CI-main". */
+export function slugify(text: string, max = 50): string {
+  return text.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, max) || "work";
+}
+
+/** A fresh `agenters/<slug>-<id>` branch name and a matching folder under `root`. */
+function newWorkspace(root: string, label: string): { localBranch: string; dir: string } {
+  const name = `${slugify(label)}-${crypto.randomBytes(3).toString("hex")}`;
+  fs.mkdirSync(root, { recursive: true });
+  return { localBranch: `agenters/${name}`, dir: path.join(root, name) };
+}
+
 export interface WorktreeResult {
   path: string;
   localBranch: string;
@@ -117,11 +129,7 @@ export interface WorktreeResult {
 export async function addWorktree(opts: { clone: string; remote: string; branch: string; base?: string; prNumber?: number; root: string; label: string }): Promise<WorktreeResult> {
   const { clone, remote, branch } = opts;
   if (!isSafeBranch(branch) || (opts.base && !isSafeBranch(opts.base))) throw new GitError("unsafe branch name");
-  const id = crypto.randomBytes(3).toString("hex");
-  const slug = opts.label.replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 50);
-  const localBranch = `agenters/${slug}-${id}`;
-  const dir = path.join(opts.root, `${slug}-${id}`);
-  fs.mkdirSync(opts.root, { recursive: true });
+  const { localBranch, dir } = newWorkspace(opts.root, opts.label);
   let start = `refs/remotes/${remote}/${branch}`;
   let onRemote = true;
   try {
@@ -154,11 +162,7 @@ export async function pushHead(cwd: string, remote: string, branch: string): Pro
 
 /** A worktree of the folder's current commit on a new local branch: a clean place for a fix, without the user's uncommitted work. */
 export async function addWorktreeAtHead(opts: { repo: string; root: string; label: string }): Promise<{ path: string; localBranch: string; baseSha: string }> {
-  const id = crypto.randomBytes(3).toString("hex");
-  const slug = opts.label.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50) || "fix";
-  const localBranch = `agenters/${slug}-${id}`;
-  const dir = path.join(opts.root, `${slug}-${id}`);
-  fs.mkdirSync(opts.root, { recursive: true });
+  const { localBranch, dir } = newWorkspace(opts.root, opts.label);
   const baseSha = await git(opts.repo, ["rev-parse", "HEAD"], 5000);
   await git(opts.repo, ["worktree", "add", "-b", localBranch, "--", dir, baseSha]);
   return { path: dir, localBranch, baseSha };
