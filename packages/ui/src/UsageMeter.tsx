@@ -29,7 +29,8 @@ export function UsageMeter({ api }: { api: Api }) {
   const limits = usage?.info?.limits ?? [];
   if (!usage || (!limits.length && !usage.error && !usage.info?.raw)) return null;
   // The logo drains by the limit closest to running out; hover lists them all.
-  const worst = limits.reduce<(typeof limits)[number] | undefined>((w, l) => (!w || l.percent > w.percent ? l : w), undefined);
+  // The logo shows the current session (the limit you run into first); the tooltip and popup have the rest.
+  const shown = limits.find((l) => /session/i.test(l.label)) ?? limits[0];
   const summary = limits.length
     ? `${agentName} usage · ${limits.map((l) => `${usageLabel(l.label)} ${Math.round(l.percent)}%${l.resets ? ` (resets ${usageResets(l.resets)})` : ""}`).join(" · ")}`
     : `Plan usage (from ${agentName})`;
@@ -47,7 +48,7 @@ export function UsageMeter({ api }: { api: Api }) {
     <div className="usage" ref={box} style={{ "--agent-color": agents.brand(usage.agent).color } as CSSProperties}>
       <button className="usage-chip usage-glyph" onClick={() => setOpen(!open)} aria-expanded={open} title={summary} aria-label={summary}>
         {limits.length ? (
-          <AgentGlyph brand={agents.brand(usage.agent)} size={26} active drained={worst!.percent} />
+          <AgentGlyph brand={agents.brand(usage.agent)} size={26} active drained={shown!.percent} />
         ) : (
           <span className="usage-mini-label">Usage</span>
         )}
