@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { ChatMessage } from "../api";
 import { Markdown } from "../markdown";
 import { clock } from "../format";
@@ -19,7 +20,7 @@ export function Message({ m, results }: { m: ChatMessage; results: Map<string, T
             {imgs.map((im, i) => (im.src ? <img key={i} src={im.src} alt="attached" /> : <span key={i} className="img-chip">🖼 image</span>))}
           </div>
         )}
-        {texts.length > 0 && <div className="bubble">{texts.map((t) => t.text).join("\n")}</div>}
+        {texts.length > 0 && <UserText text={texts.map((t) => t.text).join("\n")} />}
         {m.ts && <time className="msg-time">{clock(m.ts)}</time>}
       </div>
     );
@@ -64,6 +65,26 @@ function SpecialMessage({ s, ts }: { s: Special; ts?: string }) {
       ) : s.output ? (
         <div className="cmd-output">{s.output}</div>
       ) : null}
+    </div>
+  );
+}
+
+/** Long messages fold: past FOLD_OVER words, only the first FOLD_TO show, with a button to expand. */
+const FOLD_OVER = 60;
+const FOLD_TO = 50;
+
+function UserText({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const words = [...text.matchAll(/\S+/g)];
+  const cut = words.length > FOLD_OVER ? words[FOLD_TO - 1]!.index! + words[FOLD_TO - 1]![0].length : undefined;
+  return (
+    <div className="bubble">
+      {cut === undefined || open ? text : `${text.slice(0, cut)}…`}
+      {cut !== undefined && (
+        <button className="fold" onClick={() => setOpen(!open)} aria-expanded={open}>
+          {open ? "Show less" : `Show more · ${words.length - FOLD_TO} more words`}
+        </button>
+      )}
     </div>
   );
 }
