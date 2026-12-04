@@ -186,3 +186,17 @@
 .repo-rule-body .chips { display: flex; gap: 14px; flex-wrap: wrap; }
 .auto-tag { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent); }
 .act-skipped { font-size: 12px; }
+
+/* Variants being prepared: list rows and the progress page */
+.spinner { display: inline-block; flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+.sessions.preparing { border-bottom: 1px dashed var(--border); margin-bottom: 4px; padding-bottom: 4px; }
+.variant-mark.failed { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--red); color: #fff; font-size: 11px; font-weight: 900; }
+.variant-progress h1 .branch { font-family: var(--mono); font-size: 0.6em; font-weight: 600; color: var(--muted); margin-left: 8px; }
+.steps-list { list-style: none; padding: 0; margin: 18px 0; display: grid; gap: 10px; }
+.steps-list li { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.steps-list li .mark { width: 18px; display: inline-grid; place-items: center; font-weight: 900; }
+.steps-list li.done { color: var(--text); }
+.steps-list li.done .mark { color: var(--green); }
+.steps-list li.now { color: var(--text); font-weight: 700; }
+.steps-list li.failed { color: var(--red); }

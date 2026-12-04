@@ -51,7 +51,7 @@
 .dl.del .sign { color: var(--red); }
 .dl.more { color: var(--muted); padding: 4px 10px; }
 
-.working { display: flex; align-items: center; gap: 10px; color: var(--muted); font-weight: 700; font-size: 14px; margin-bottom: 14px; }
+.chat-working { display: flex; align-items: center; gap: 10px; color: var(--muted); font-weight: 700; font-size: 14px; margin-bottom: 14px; }
 .dots { display: inline-flex; gap: 4px; }
 .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: bounce 1.2s infinite ease-in-out; }
 .dots i:nth-child(2) { animation-delay: 0.15s; }

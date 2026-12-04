@@ -15,13 +15,16 @@ import { parseScoutRoute, type ScoutRoute } from "./scouts/routes";
 import { ScoutsHome } from "./scouts/ScoutsHome";
 import { ScoutSetup } from "./scouts/ScoutSetup";
 import { ScoutView } from "./scouts/ScoutView";
+import { usePendingVariants, VariantProgress } from "./VariantProgress";
 
-type Route = { name: "list" } | { name: "session"; id: string } | { name: "search"; q: string } | { name: "new"; cwd?: string } | { name: "settings" } | { name: "activity" } | ScoutRoute;
+type Route = { name: "list" } | { name: "session"; id: string } | { name: "variant"; id: string } | { name: "search"; q: string } | { name: "new"; cwd?: string } | { name: "settings" } | { name: "activity" } | ScoutRoute;
 
 function parseRoute(): Route {
   const h = location.hash.replace(/^#/, "");
   const s = /^\/s\/(.+)$/.exec(h);
   if (s) return { name: "session", id: decodeURIComponent(s[1]!) };
+  const v = /^\/v\/(.+)$/.exec(h);
+  if (v) return { name: "variant", id: decodeURIComponent(v[1]!) };
   const q = /^\/search\/(.*)$/.exec(h);
   if (q) return { name: "search", q: decodeURIComponent(q[1]!) };
   const n = /^\/new(?:\/(.+))?$/.exec(h);
@@ -222,6 +225,7 @@ export function App() {
   }
 
   const selectedId = route.name === "session" ? route.id : undefined;
+  const pendingVariants = usePendingVariants(api);
 
   return (
     <AgentsProvider api={api}>
@@ -274,11 +278,18 @@ export function App() {
 
       <main className="panes" style={{ "--list-w": `${listWidth}px` } as CSSProperties}>
         <section className="pane list-pane">
-          <SessionList sessions={sessions} selectedId={selectedId} showProject={selectedProjects.length !== 1} />
+          <SessionList
+            sessions={sessions}
+            selectedId={selectedId}
+            showProject={selectedProjects.length !== 1}
+            preparing={pendingVariants.filter((v) => !selectedProjects.length || selectedProjects.includes(v.project))}
+            selectedVariant={route.name === "variant" ? route.id : undefined}
+          />
         </section>
         <Resizer width={listWidth} onChange={setListWidth} />
         <section className={`pane detail-pane ${route.name === "session" || route.name === "scout" ? "flush" : ""}`}>
           {route.name === "session" && <SessionView key={route.id} api={api} id={route.id} tick={tick} onChanged={loadAll} />}
+          {route.name === "variant" && <VariantProgress key={route.id} api={api} id={route.id} />}
           {route.name === "search" && <SearchView api={api} q={route.q} tick={tick} />}
           {route.name === "new" && <NewChat key={route.cwd ?? ""} api={api} projects={projects} project={route.cwd ?? selectedProjects[0] ?? null} />}
           {route.name === "settings" && <SettingsView api={api} />}

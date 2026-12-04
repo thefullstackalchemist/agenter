@@ -10,7 +10,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { findGitRoot, platform, readJson, toStoredPath, writeJson, type VariantInfo } from "@agenters/core";
+import { findGitRoot, platform, readJson, toStoredPath, writeJson, type VariantInfo, type VariantStep } from "@agenters/core";
 import { git, isSafeBranch, slugify, protectedBranches, pushHead, pushRemote } from "./githost/git.js";
 import { HttpError } from "./http.js";
 
@@ -78,18 +78,32 @@ export class VariantService {
     return { ...v, state: await this.state(v).catch(() => ({ exists: fs.existsSync(v.path), dirty: [], ahead: 0 })) };
   }
 
-  /** Copy the project and get the copy onto `branch`: new from the current commit (or the remote default), or an existing one. */
-  private async materialize(project: string, branch: string, opts: { start?: "head" | "default"; existing?: boolean }): Promise<{ dir: string; baseSha: string; from?: string }> {
-    const root = this.root();
-    fs.mkdirSync(root, { recursive: true });
-    let dir = path.join(root, `${path.basename(project)}-${stamp(new Date())}-${slugify(branch, 40)}`);
-    if (fs.existsSync(dir)) dir += `-${crypto.randomBytes(2).toString("hex")}`;
+  /** A new, unused folder for a copy of `project` on `branch`. */
+  private newDir(project: string, branch: string): string {
+    const dir = toStoredPath(path.join(this.root(), `${path.basename(project)}-${stamp(new Date())}-${slugify(branch, 40)}`));
+    // Taken on disk, or by a copy still being made.
+    const taken = fs.existsSync(dir) || this.readAll().some((v) => v.path === dir);
+    return taken ? `${dir}-${crypto.randomBytes(2).toString("hex")}` : dir;
+  }
+
+  /** Copy the project into `dir` and get the copy onto `branch`: new from the current commit (or the remote default), or an existing one. */
+  private async materialize(
+    project: string,
+    dir: string,
+    branch: string,
+    opts: { start?: "head" | "default"; existing?: boolean },
+    onStep: (step: VariantStep) => void = () => {},
+  ): Promise<{ baseSha: string; from?: string }> {
+    fs.mkdirSync(this.root(), { recursive: true });
     const from = await git(project, ["rev-parse", "--abbrev-ref", "HEAD"], 5000).catch(() => undefined);
+    onStep("copying");
     await platform.cloneDir(project, dir);
     try {
       // A clean tree: drop the uncommitted changes that came along. Ignored files (node_modules, .env) stay.
+      onStep("cleaning");
       await git(dir, ["reset", "--hard", "--quiet"]);
       await git(dir, ["clean", "-fd", "--quiet"]);
+      onStep("branch");
       const remote = (await pushRemote(dir).catch(() => undefined))?.name;
       if (opts.existing) {
         const local = await git(dir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], 5000).then(() => true, () => false);
@@ -103,14 +117,38 @@ export class VariantService {
         }
         await git(dir, ["switch", "--quiet", "-c", branch, start]);
       }
-      return { dir: toStoredPath(dir), baseSha: await git(dir, ["rev-parse", "HEAD"], 5000), from: from === "HEAD" ? undefined : from };
+      return { baseSha: await git(dir, ["rev-parse", "HEAD"], 5000), from: from === "HEAD" ? undefined : from };
     } catch (e) {
       platform.removeDir(dir);
       throw e;
     }
   }
 
+  /** Change some fields of a variant and tell the UI. */
+  patch(id: string, fields: Partial<VariantInfo>): VariantInfo {
+    const v = { ...this.get(id)!, ...fields };
+    this.save(v);
+    return v;
+  }
+
+  /** Variants left preparing by a daemon that stopped: their copy never finished. */
+  recover() {
+    for (const v of this.readAll().filter((x) => x.status === "preparing")) {
+      if (fs.existsSync(v.path)) platform.removeDir(v.path);
+      this.patch(v.id, { status: "failed", pendingChat: undefined, error: "Agenters stopped while this variant was being prepared." });
+    }
+  }
+
+  /** Make a variant and wait until its copy is ready. */
   async create(b: { project?: unknown; branch?: unknown; start?: unknown; existing?: unknown }): Promise<VariantInfo> {
+    return (await this.begin(b)).ready;
+  }
+
+  /**
+   * Check the request, record the variant as preparing, and make its copy in the background (copying a large
+   * project takes a while). `ready` settles when the copy is usable, or fails (the variant is then "failed").
+   */
+  async begin(b: { project?: unknown; branch?: unknown; start?: unknown; existing?: unknown; pendingChat?: boolean }): Promise<{ variant: VariantInfo; ready: Promise<VariantInfo> }> {
     const project = typeof b.project === "string" ? b.project : "";
     const root = project && findGitRoot(project);
     if (!root) throw new HttpError(400, "Variants need a git repository: pick a project folder inside one.");
@@ -124,16 +162,20 @@ export class VariantService {
     }
     if ((await protectedBranches(root, "origin").catch(() => new Set(["main", "master"]))).has(branch) && !existing)
       throw new HttpError(400, `${branch} is a protected branch; variants work on their own branch.`);
-    let m;
-    try {
-      m = await this.materialize(root, branch, { start: b.start === "default" ? "default" : "head", existing });
-    } catch (e) {
-      throw new HttpError(400, `Couldn't make the variant: ${(e as Error).message}`);
-    }
-    const v: VariantInfo = { id: crypto.randomBytes(5).toString("hex"), project: toStoredPath(root), path: m.dir, branch, from: m.from, baseSha: m.baseSha, createdAt: new Date().toISOString(), status: "active" };
+    const v: VariantInfo = { id: crypto.randomBytes(5).toString("hex"), project: toStoredPath(root), path: this.newDir(root, branch), branch, baseSha: "", createdAt: new Date().toISOString(), status: "preparing", step: "copying", pendingChat: b.pendingChat || undefined };
     this.save(v);
-    this.log(`variant ${v.id}: ${branch} at ${v.path}`);
-    return v;
+    const ready = this.materialize(root, v.path, branch, { start: b.start === "default" ? "default" : "head", existing }, (step) => this.patch(v.id, { step })).then(
+      (m) => {
+        this.log(`variant ${v.id}: ${branch} at ${v.path}`);
+        return this.patch(v.id, { status: "active", step: v.pendingChat ? "starting" : undefined, baseSha: m.baseSha, from: m.from });
+      },
+      (e: Error) => {
+        const error = `Couldn't make the variant: ${e.message}`;
+        this.patch(v.id, { status: "failed", pendingChat: undefined, error }); // `step` stays: where it failed
+        throw new HttpError(400, error);
+      },
+    );
+    return { variant: v, ready };
   }
 
   /**
@@ -143,7 +185,7 @@ export class VariantService {
   async converge(id: string, opts: { push?: boolean }): Promise<VariantInfo> {
     const v = this.get(id);
     if (!v) throw new HttpError(404, "no such variant");
-    if (v.status !== "active") throw new HttpError(409, `This variant was already ${v.status}.`);
+    if (v.status !== "active") throw new HttpError(409, v.status === "preparing" ? "This variant is still being prepared." : `This variant was already ${v.status}.`);
     const st = await this.state(v);
     if (!st.exists) throw new HttpError(409, "The variant's copy is gone.");
     if (st.dirty.length) throw new HttpError(409, `The variant has uncommitted changes (${st.dirty.slice(0, 5).join(", ")}${st.dirty.length > 5 ? "…" : ""}). Ask the agent to commit them, or discard.`);
@@ -182,7 +224,8 @@ export class VariantService {
   async discard(id: string, force: boolean): Promise<VariantInfo> {
     const v = this.get(id);
     if (!v) throw new HttpError(404, "no such variant");
-    if (v.status !== "active") throw new HttpError(409, `This variant was already ${v.status}.`);
+    if (v.status === "preparing") throw new HttpError(409, "This variant is still being prepared.");
+    if (v.status !== "active" && v.status !== "failed") throw new HttpError(409, `This variant was already ${v.status}.`);
     const st = await this.state(v).catch(() => ({ exists: false, dirty: [], ahead: 0 }));
     if (!force && (st.ahead > 0 || st.dirty.length)) throw new HttpError(409, `The variant has ${st.ahead} commit(s) and ${st.dirty.length} changed file(s) that would be lost.`);
     const done: VariantInfo = { ...v, status: "discarded", closedAt: new Date().toISOString() };
@@ -199,14 +242,15 @@ export class VariantService {
     if (!fs.existsSync(v.project)) throw new HttpError(400, `The project folder is gone: ${v.project}`);
     const hasBranch = await git(v.project, ["rev-parse", "--verify", "--quiet", `refs/heads/${v.branch}`], 5000).then(() => true, () => false);
     if (!hasBranch && v.status === "discarded") throw new HttpError(409, `This variant was discarded and ${v.branch} doesn't exist in the project.`);
+    const dir = this.newDir(v.project, v.branch);
     let m;
     try {
-      m = await this.materialize(v.project, v.branch, { existing: hasBranch, start: "head" });
+      m = await this.materialize(v.project, dir, v.branch, { existing: hasBranch, start: "head" });
     } catch (e) {
       throw new HttpError(400, `Couldn't reopen the variant: ${(e as Error).message}`);
     }
     const past = [...(v.pastPaths ?? []), v.path];
-    const next = { ...v, path: m.dir, baseSha: m.baseSha, status: "active" as const, closedAt: undefined, pastPaths: past };
+    const next = { ...v, path: dir, baseSha: m.baseSha, status: "active" as const, closedAt: undefined, pastPaths: past, error: undefined };
     this.save(next);
     this.log(`variant ${v.id}: reopened at ${next.path}`);
     return next;

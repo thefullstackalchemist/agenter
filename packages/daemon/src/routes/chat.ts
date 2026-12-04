@@ -7,7 +7,7 @@ import type { Router } from "../router.js";
 import { defaultChatAgent, sendToSession, validMode } from "../services/chat-send.js";
 
 // Chat messages can carry images (up to MAX_IMAGES of IMAGE_MAX_BYTES each, base64 adds ~1/3).
-const MAX_CHAT_BODY = 40 * 1024 * 1024;
+export const MAX_CHAT_BODY = 40 * 1024 * 1024;
 const MAX_IMAGES = 8;
 const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);

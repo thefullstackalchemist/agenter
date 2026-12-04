@@ -281,8 +281,12 @@ export class Api {
   variants(project?: string) {
     return this.req<{ variants: VariantInfo[]; root: string }>(`/api/variants${project ? `?project=${encodeURIComponent(project)}` : ""}`);
   }
-  createVariant(body: { project: string; branch: string; start?: "head" | "default" }) {
+  /** Returns at once (status "preparing"); with `chat`, its first chat starts by itself when the copy is ready. */
+  createVariant(body: { project: string; branch: string; start?: "head" | "default"; chat?: { agent?: string; text: string; images?: { mediaType: string; data: string }[]; mode?: string } }) {
     return this.req<VariantInfo>("/api/variants", { method: "POST", body: JSON.stringify(body) });
+  }
+  variant(id: string) {
+    return this.req<VariantInfo>(`/api/variants/${encodeURIComponent(id)}`);
   }
   convergeVariant(id: string, push: boolean) {
     return this.req<VariantInfo>(`/api/variants/${encodeURIComponent(id)}/converge`, { method: "POST", body: JSON.stringify({ push }) });

@@ -96,6 +96,7 @@ export function createDaemon(opts: DaemonOptions) {
   const patrols = new PatrolService(path.join(paths.home, "patrols.json"), path.join(paths.dataDir, "beacons.json"), scoutStore, scouts, broadcast, log);
   patrols.start(opts.patrolsTickMs ?? 30_000);
   const variants = new VariantService(path.join(paths.home, "variants.json"), () => opts.config.variantsRoot ?? path.join(paths.home, "variants"), broadcast, log);
+  variants.recover();
   setVariantResolver((cwd) => variants.forPath(cwd)?.project);
   const usage = new UsageService(adapters, (u) => broadcast("usage", u), opts.usagePollMs ?? 3 * 60_000, () => clients.size > 0);
 

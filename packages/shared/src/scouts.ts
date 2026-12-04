@@ -163,7 +163,10 @@ export interface BeaconHandoff {
 
 // ---- Variants: parallel branches in perishable project copies
 
-export type VariantStatus = "active" | "converged" | "discarded";
+/** preparing: the copy is being made; failed: making it failed (see `error`). */
+export type VariantStatus = "preparing" | "active" | "failed" | "converged" | "discarded";
+/** Steps of making a variant, then starting its chat. */
+export type VariantStep = "copying" | "cleaning" | "branch" | "starting";
 
 export interface VariantInfo {
   id: string;
@@ -182,6 +185,14 @@ export interface VariantInfo {
   closedAt?: string;
   /** Remote branch it was pushed to on converge. */
   pushedTo?: string;
+  /** While preparing (and starting its first chat): the current step. */
+  step?: VariantStep;
+  /** A first chat starts by itself once the copy is ready. Cleared when it has (see sessionId) or couldn't. */
+  pendingChat?: boolean;
+  /** The chat started for it. */
+  sessionId?: string;
+  /** Why making it, or starting its chat, failed. */
+  error?: string;
   /** Live state of the copy, when asked for. */
   state?: { exists: boolean; dirty: string[]; ahead: number };
 }

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ACTIVITY_LABEL, type SessionActivity } from "@agenters/shared";
-import type { Session } from "./api";
+import type { Session, VariantInfo } from "./api";
+import { goVariant, variantStatusText } from "./VariantProgress";
 import { timeAgo } from "./format";
 import { go } from "./App";
 import { AgentMark, useAgents } from "./agents";
@@ -12,7 +13,20 @@ const FILTER_LABEL: Record<Filter, string> = { all: "All", working: "Working", w
 /** Stale sessions (no news for a while, never ended) are listed under Idle. */
 const matches = (f: Filter, a: SessionActivity) => f === "all" || f === a || (f === "idle" && a === "stale");
 
-export function SessionList({ sessions, selectedId, showProject }: { sessions: Session[]; selectedId?: string; showProject: boolean }) {
+export function SessionList({
+  sessions,
+  selectedId,
+  showProject,
+  preparing = [],
+  selectedVariant,
+}: {
+  sessions: Session[];
+  selectedId?: string;
+  showProject: boolean;
+  /** Variants being made (their chat starts when ready), shown above the chats. */
+  preparing?: VariantInfo[];
+  selectedVariant?: string;
+}) {
   const [filter, setFilter] = useState<Filter>("all");
   const agents = useAgents();
   const shown = sessions.filter((s) => matches(filter, s.activity));
@@ -37,7 +51,29 @@ export function SessionList({ sessions, selectedId, showProject }: { sessions: S
           </button>
         </div>
       </div>
-      {shown.length === 0 ? (
+      {preparing.length > 0 && (
+        <ul className="sessions preparing">
+          {preparing.map((v) => {
+            const status = variantStatusText(v, agents.list.find((a) => a.capabilities.chat)?.displayName ?? "the agent");
+            return (
+              <li key={v.id}>
+                <button className={`session-row ${v.id === selectedVariant ? "selected" : ""}`} onClick={() => goVariant(v.id)}>
+                  <div className="row-top">
+                    {status === "Failed" ? <span className="variant-mark failed">!</span> : <span className="spinner" aria-hidden="true" />}
+                    <span className="name">New chat in a variant</span>
+                  </div>
+                  <div className="row-meta">
+                    <span className={`activity-label ${status === "Failed" ? "ended" : "working"}`}>{status}</span>
+                    <span className="branch">⎇ {v.branch}</span>
+                    {showProject && <ProjectPill dir={v.project} />}
+                  </div>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {shown.length === 0 && preparing.length === 0 ? (
         <div className="empty">
           {sessions.length === 0 ? (
             <p>

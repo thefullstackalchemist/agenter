@@ -21,6 +21,7 @@ interface Active {
   allowAll: boolean;
   /** Permission mode in effect, as the agent last reported it. */
   mode?: string;
+  onSession?: (rowId: string | undefined) => void;
 }
 
 const IDLE_CLOSE_MS = 15 * 60 * 1000;
@@ -77,8 +78,19 @@ export class ChatManager {
    * Send to an existing run, or start one (resuming `resumeExternalId` when given). Returns the run key.
    * `allowTools` are approved without asking for this run (automation: file edits inside a variant copy).
    * `mode` is the permission mode to work in: used to start the run, or switched to before this message.
+   * `onSession` hears the new chat's id once the agent reports it, or undefined if it exits before that.
    */
-  send(opts: { agent: string; text: string; attachments?: ChatAttachment[]; cwd: string; rowId?: string; resumeExternalId?: string; allowTools?: string[]; mode?: string }): string {
+  send(opts: {
+    agent: string;
+    text: string;
+    attachments?: ChatAttachment[];
+    cwd: string;
+    rowId?: string;
+    resumeExternalId?: string;
+    allowTools?: string[];
+    mode?: string;
+    onSession?: (rowId: string | undefined) => void;
+  }): string {
     const sent = { type: "user_sent", text: opts.text, images: opts.attachments?.length ?? 0 };
     const existing = opts.rowId ? this.find(opts.rowId) : undefined;
     if (existing) {
@@ -95,7 +107,7 @@ export class ChatManager {
     const avail = adapter.chat.available();
     if (!avail.ok) throw new Error(avail.reason);
     const run = adapter.chat.start({ cwd: opts.cwd, resumeSessionId: opts.resumeExternalId, prompt: opts.text, attachments: opts.attachments, permissionMode: opts.mode });
-    const active: Active = { runKey: crypto.randomUUID(), agent: opts.agent, rowId: opts.rowId, run, busy: true, lastActivity: Date.now(), abort: new AbortController(), allowTools: new Set(opts.allowTools), allowAll: false };
+    const active: Active = { runKey: crypto.randomUUID(), agent: opts.agent, rowId: opts.rowId, run, busy: true, lastActivity: Date.now(), abort: new AbortController(), allowTools: new Set(opts.allowTools), allowAll: false, onSession: opts.onSession };
     this.byKey.set(active.runKey, active);
     this.broadcast("chat", { runKey: active.runKey, sessionId: active.rowId, event: sent });
     run.on((ev) => this.onEvent(active, ev));
@@ -140,11 +152,15 @@ export class ChatManager {
       // Create the row right away so the UI can open it before the first hook event lands.
       this.store.upsertHistorySession({ id: a.rowId, agent: a.agent, externalId: ev.sessionId, cwd: ev.cwd, projectDir: projectDirFor(ev.cwd), gitBranch: readGitBranch(ev.cwd), startedAt: now, lastSeen: now, origin: "agenters" });
       this.broadcast("session", this.store.getSession(a.rowId));
+      a.onSession?.(a.rowId);
+      a.onSession = undefined;
     }
     if (ev.type === "permission") void this.onPermission(a, ev);
     if (ev.type === "turn_end") a.busy = false;
     if (ev.type === "mode" && ev.mode) a.mode = ev.mode;
     if (ev.type === "exit") {
+      a.onSession?.(undefined);
+      a.onSession = undefined;
       a.busy = false;
       a.abort.abort();
       this.byKey.delete(a.runKey);

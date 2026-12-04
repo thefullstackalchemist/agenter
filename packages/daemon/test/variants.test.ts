@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Store, type AgentAdapter, type AgentersConfig, type ChatRun, type ChatStartOptions } from "@agenters/core";
 import { createDaemon, projectDirFor, type Daemon } from "../src/server.js";
+import { VariantService } from "../src/variants.js";
 
 const auth = { authorization: "Bearer t", "content-type": "application/json" };
 const g = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...a], { cwd, encoding: "utf8" }).trim();
@@ -50,12 +51,23 @@ describe("variants", () => {
       const r = await fetch(base + p, { method, headers: auth, body: body === undefined ? undefined : JSON.stringify(body) });
       return { status: r.status, body: await r.json() };
     };
+    const until = async <T>(get: () => Promise<T>, ok: (v: T) => boolean): Promise<T> => {
+      for (let i = 0; i < 200; i++) {
+        const v = await get();
+        if (ok(v)) return v;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      throw new Error("timed out");
+    };
 
     expect((await call("POST", "/api/variants", { project, branch: "main" })).status).toBe(409); // exists
     expect((await call("POST", "/api/variants", { project, branch: "--evil" })).status).toBe(400);
     expect((await call("POST", "/api/variants", { project: tmp, branch: "x" })).status).toBe(400); // not a repo
 
-    const v = (await call("POST", "/api/variants", { project, branch: "fix/login" })).body;
+    // Creating returns at once; the copy is made in the background.
+    const started = (await call("POST", "/api/variants", { project, branch: "fix/login" })).body;
+    expect(started).toMatchObject({ status: "preparing", step: "copying", branch: "fix/login", project });
+    const v = await until(async () => (await call("GET", `/api/variants/${started.id}`)).body, (x) => x.status === "active");
     expect(v).toMatchObject({ status: "active", branch: "fix/login", from: "main", project });
     expect(v.path.startsWith(root + "/shop-")).toBe(true);
     // Clean tree on the new branch; ignored files (deps, .env) came along; the user's work stayed home.
@@ -109,5 +121,68 @@ describe("variants", () => {
     expect((await call("POST", "/api/chat", { sessionId: "fake:s2", text: "continue" })).status).toBe(200);
     expect(f.starts).toHaveLength(2);
     expect(fs.existsSync(f.starts[1]!.cwd)).toBe(true);
+  });
+});
+
+describe("variants in the background", () => {
+  let daemon: Daemon;
+  afterEach(() => daemon?.close());
+
+  function repo() {
+    const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "variants-bg-")));
+    const project = path.join(tmp, "app");
+    fs.mkdirSync(project);
+    g(project, "init", "-q");
+    fs.writeFileSync(path.join(project, "a.txt"), "1\n");
+    g(project, "add", ".");
+    g(project, "commit", "-qm", "init");
+    return { tmp, project };
+  }
+
+  it("starts the first chat by itself once the copy is ready", async () => {
+    const { tmp, project } = repo();
+    const starts: ChatStartOptions[] = [];
+    let emit: (ev: { type: string; sessionId?: string; cwd?: string }) => void = () => {};
+    const run: ChatRun = { sessionId: undefined, pid: undefined, send() {}, interrupt() {}, close() {}, on: (l) => ((emit = l as never), () => {}) };
+    const adapter: AgentAdapter = { id: "fake", displayName: "Fake", chat: { available: () => ({ ok: true, command: "fake" }), start: (o) => (starts.push(o), queueMicrotask(() => emit({ type: "started", sessionId: "s9", cwd: o.cwd })), run) } };
+    const config: AgentersConfig = { version: 1, port: 0, token: "t", approvals: { enabled: false, timeoutSec: 2 }, variantsRoot: path.join(tmp, "root") };
+    daemon = createDaemon({ store: new Store(":memory:"), config, adapters: new Map([["fake", adapter]]), log: () => {}, syncHistory: false, usagePollMs: 0, connectionsTickMs: 0, patrolsTickMs: 0 });
+    const base = `http://127.0.0.1:${await daemon.listen(0)}`;
+    const post = (p: string, body: unknown) => fetch(base + p, { method: "POST", headers: auth, body: JSON.stringify(body) });
+
+    expect((await post("/api/variants", { project, branch: "feat/x", chat: { text: "  " } })).status).toBe(400); // no message: nothing copied
+    const r = await post("/api/variants", { project, branch: "feat/x", chat: { text: "Add a README" } });
+    const v = await r.json();
+    expect(v).toMatchObject({ status: "preparing", pendingChat: true });
+    let done = v;
+    for (let i = 0; i < 200 && !done.sessionId; i++) {
+      await new Promise((res) => setTimeout(res, 25));
+      done = await (await fetch(`${base}/api/variants/${v.id}`, { headers: auth })).json();
+    }
+    expect(done).toMatchObject({ status: "active", sessionId: "fake:s9" });
+    expect(done.step).toBeUndefined();
+    expect(done.pendingChat).toBeUndefined();
+    expect(starts[0]).toMatchObject({ cwd: done.path, prompt: "Add a README" });
+  });
+
+  it("marks a copy that couldn't be made as failed, and one left by a stopped daemon too", async () => {
+    const { tmp, project } = repo();
+    const file = path.join(tmp, "not-a-folder");
+    fs.writeFileSync(file, "");
+    const svc = new VariantService(path.join(tmp, "variants.json"), () => path.join(file, "root"), () => {}, () => {});
+    const { variant, ready } = await svc.begin({ project, branch: "feat/y" });
+    expect(variant.status).toBe("preparing");
+    await expect(ready).rejects.toThrow(/Couldn't make the variant/);
+    expect(svc.get(variant.id)).toMatchObject({ status: "failed", step: "copying", error: expect.stringContaining("Couldn't make the variant") });
+    expect((await svc.discard(variant.id, false)).status).toBe("discarded");
+
+    // A daemon that stopped mid-copy leaves "preparing" behind; the next start marks it failed.
+    const ok = new VariantService(path.join(tmp, "variants2.json"), () => path.join(tmp, "root2"), () => {}, () => {});
+    const pending = await ok.begin({ project, branch: "feat/z" });
+    await pending.ready;
+    ok.patch(pending.variant.id, { status: "preparing" });
+    ok.recover();
+    expect(ok.get(pending.variant.id)).toMatchObject({ status: "failed", error: expect.stringContaining("stopped") });
+    expect(fs.existsSync(pending.variant.path)).toBe(false);
   });
 });

@@ -4,6 +4,7 @@ import { Composer } from "./chat/Composer";
 import { shortPath } from "./format";
 import { go } from "./App";
 import { useAgents } from "./agents";
+import { goVariant } from "./VariantProgress";
 
 /** Start a brand-new conversation in a project folder. */
 export function NewChat({ api, projects, project }: { api: Api; projects: Project[]; project: string | null }) {
@@ -87,7 +88,7 @@ export function NewChat({ api, projects, project }: { api: Api; projects: Projec
         </div>
       )}
       <p className="note">{name} runs in this folder with your usual login, settings and MCP servers. Permission prompts appear here as Approve / Deny.</p>
-      {starting && !error && <div className="working">Starting {name}…</div>}
+      {starting && !error && <div className="chat-working">Starting {name}…</div>}
       {error && <div className="chat-error">{error}</div>}
       <div className="new-chat-composer">
         <Composer draftKey="new-chat"
@@ -102,12 +103,14 @@ export function NewChat({ api, projects, project }: { api: Api; projects: Projec
               throw new Error("no folder");
             }
             try {
-              let dir = cwd;
+              const imgs = images.map((i) => ({ mediaType: i.mediaType, data: i.data }));
               if (asVariant) {
+                // The copy is made in the background and the chat starts by itself; follow it on its page.
                 if (!branch.trim()) throw new Error("Name the variant's branch.");
-                dir = (await api.createVariant({ project: cwd, branch: branch.trim(), start })).path;
+                const v = await api.createVariant({ project: cwd, branch: branch.trim(), start, chat: { agent: agent?.id, text, images: imgs, mode } });
+                return void goVariant(v.id);
               }
-              const r = await api.chat({ cwd: dir, agent: agent?.id, text, images: images.map((i) => ({ mediaType: i.mediaType, data: i.data })), mode });
+              const r = await api.chat({ cwd, agent: agent?.id, text, images: imgs, mode });
               setStarting(r.runKey);
             } catch (e) {
               setError((e as Error).message);
