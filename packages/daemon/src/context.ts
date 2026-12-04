@@ -6,6 +6,7 @@ import type { UsageService } from "./services/usage.js";
 import type { ConnectionsService } from "./githost/service.js";
 import type { ScoutManager } from "./scouts/manager.js";
 import type { ScoutStore } from "./scouts/store.js";
+import type { AssistantService } from "./assistant/service.js";
 import type { PatrolService } from "./scouts/patrols.js";
 import type { VariantService } from "./variants.js";
 
@@ -33,6 +34,7 @@ export interface DaemonContext {
   /** OS keychain (macOS) or a private file: API keys and scout credentials. */
   secrets: SecretStore;
   scoutStore: ScoutStore;
+  assistant: AssistantService;
   scouts: ScoutManager;
   connections: ConnectionsService;
   patrols: PatrolService;

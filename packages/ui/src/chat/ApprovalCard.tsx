@@ -1,11 +1,13 @@
 import { useState } from "react";
+import { ASSISTANT_ID } from "@agenters/shared";
 import type { Api, Approval } from "../api";
 import { useAgents } from "../agents";
 
 /** Approve / Always allow <tool> / Allow everything / Deny for one permission request. */
 export function ApprovalCard({ a, api }: { a: Approval; api: Api }) {
   const [busy, setBusy] = useState(false);
-  const name = useAgents().get(a.agent)?.displayName ?? "The agent";
+  const agents = useAgents();
+  const name = a.agent === ASSISTANT_ID ? "Agenters" : (agents.get(a.agent)?.displayName ?? "The agent");
   const decide = async (d: "allow" | "deny", scope: "once" | "tool" | "all" = "once") => {
     setBusy(true);
     await api.decide(a.id, d, scope).catch(() => setBusy(false));

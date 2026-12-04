@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ACTIVITY_LABEL, type SessionActivity } from "@agenters/shared";
 import type { Session, VariantInfo } from "./api";
 import { goVariant, variantStatusText } from "./VariantProgress";
@@ -19,6 +19,7 @@ export function SessionList({
   showProject,
   preparing = [],
   selectedVariant,
+  assistant,
 }: {
   sessions: Session[];
   selectedId?: string;
@@ -26,6 +27,8 @@ export function SessionList({
   /** Variants being made (their chat starts when ready), shown above the chats. */
   preparing?: VariantInfo[];
   selectedVariant?: string;
+  /** Pinned above every chat: the Agenters assistant. */
+  assistant?: ReactNode;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const agents = useAgents();
@@ -51,6 +54,7 @@ export function SessionList({
           </button>
         </div>
       </div>
+      {assistant}
       {preparing.length > 0 && (
         <ul className="sessions preparing">
           {preparing.map((v) => {

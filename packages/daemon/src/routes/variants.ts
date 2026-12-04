@@ -1,9 +1,9 @@
 import path from "node:path";
-import { agentersPaths, saveConfig, type VariantInfo } from "@agenters/core";
+import { agentersPaths, saveConfig } from "@agenters/core";
 import type { DaemonContext } from "../context.js";
 import { HttpError, jsonBody } from "../http.js";
 import type { Router } from "../router.js";
-import { defaultChatAgent, validMode } from "../services/chat-send.js";
+import { beginVariantChat, firstChat } from "../services/variant-chat.js";
 import { MAX_CHAT_BODY, parseAttachments } from "./chat.js";
 
 export function variantRoutes(r: Router, ctx: DaemonContext) {
@@ -28,13 +28,8 @@ export function variantRoutes(r: Router, ctx: DaemonContext) {
    */
   r.post("/api/variants", async ({ req }) => {
     const b = await jsonBody<{ project?: unknown; branch?: unknown; from?: unknown; withIgnored?: unknown; chat?: { agent?: unknown; text?: unknown; images?: unknown; mode?: unknown } }>(req, MAX_CHAT_BODY);
-    const chat = b.chat && firstChat(b.chat);
-    const { variant, ready } = await variants.begin({ project: b.project, branch: b.branch, from: b.from, withIgnored: b.withIgnored, pendingChat: !!chat });
-    ready.then(
-      (v) => chat && startChat(v, chat),
-      (e: Error) => ctx.log(`variant ${variant.id}: ${e.message}`),
-    );
-    return variant;
+    const chat = b.chat && firstChat(ctx, b.chat, parseAttachments(b.chat.images));
+    return beginVariantChat(ctx, { project: b.project, branch: b.branch, from: b.from, withIgnored: b.withIgnored }, chat);
   });
   r.post("/api/variants/:id/converge", async ({ params, req }) => {
     const b = await jsonBody<{ push?: unknown }>(req);
@@ -56,32 +51,6 @@ export function variantRoutes(r: Router, ctx: DaemonContext) {
     if (ctx.configFile) saveConfig(ctx.config, ctx.configFile);
     return { root: root() };
   });
-
-  /** The first message for a variant's chat, checked before any copying starts. */
-  function firstChat(c: { agent?: unknown; text?: unknown; images?: unknown; mode?: unknown }) {
-    const text = typeof c.text === "string" ? c.text.trim() : "";
-    const attachments = parseAttachments(c.images);
-    if (!text && !attachments.length) throw new HttpError(400, "The chat needs a message.");
-    const agent = typeof c.agent === "string" ? c.agent : defaultChatAgent(ctx);
-    const avail = agent ? ctx.adapters.get(agent)?.chat?.available() : undefined;
-    if (!agent || !avail) throw new HttpError(400, "No installed agent can chat.");
-    if (!avail.ok) throw new HttpError(400, avail.reason);
-    return { agent, text, attachments, mode: validMode(ctx, agent, c.mode) };
-  }
-
-  function startChat(v: VariantInfo, c: ReturnType<typeof firstChat>) {
-    const done = (fields: Partial<VariantInfo>) => variants.patch(v.id, { step: undefined, pendingChat: undefined, ...fields });
-    try {
-      ctx.chats.send({
-        ...c,
-        cwd: v.path,
-        onSession: (sessionId) =>
-          done(sessionId ? { sessionId } : { step: "starting", error: `${ctx.adapters.get(c.agent)?.displayName ?? c.agent} exited before the chat started. Check that it works in a terminal.` }),
-      });
-    } catch (e) {
-      done({ step: "starting", error: (e as Error).message });
-    }
-  }
 
   /**
    * A variant's chats must not be mid-turn when its folder is removed. Idle ones are closed, so their next

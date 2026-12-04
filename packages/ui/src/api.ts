@@ -6,7 +6,7 @@ export interface ChatModeInfo {
 }
 
 export type { ConnectionInfo, GitHostKind, GitHostKindInfo, RemoteEvent, RepoRef };
-import type { AgentBrand, Beacon, VariantInfo, PatrolInfo, PatrolRun, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState } from "@agenters/shared";
+import type { AgentBrand, AssistantStatus, Beacon, VariantInfo, PatrolInfo, PatrolRun, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState } from "@agenters/shared";
 export type { AgentBrand, Beacon, VariantInfo, PatrolInfo, PatrolRun, ProviderKind, ProviderSettings, ScoutConversationSummary, ScoutInfo, ScoutKitInfo, ScoutTool, SessionActivity, UsageState };
 
 export interface ProviderTest {
@@ -277,6 +277,20 @@ export class Api {
     if (params.unread) q.set("unread", "1");
     return this.req<{ events: RemoteEvent[]; unread: number }>(`/api/remote-events?${q}`);
   }
+  // ---- the Agenters assistant
+  assistant() {
+    return this.req<AssistantStatus & { messages: ChatMessage[] }>("/api/assistant");
+  }
+  askAssistant(text: string) {
+    return this.req<{ ok: boolean }>("/api/assistant", { method: "POST", body: JSON.stringify({ text }) });
+  }
+  stopAssistant() {
+    return this.req<{ ok: boolean }>("/api/assistant/stop", { method: "POST" });
+  }
+  clearAssistant() {
+    return this.req<{ ok: boolean }>("/api/assistant", { method: "DELETE" });
+  }
+
   // ---- variants
   variants(project?: string) {
     return this.req<{ variants: VariantInfo[]; root: string }>(`/api/variants${project ? `?project=${encodeURIComponent(project)}` : ""}`);

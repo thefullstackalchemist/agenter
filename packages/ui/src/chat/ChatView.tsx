@@ -6,10 +6,9 @@ import { shortPath } from "../format";
 import type { ImageAttachment } from "../images";
 import { ApprovalCard } from "./ApprovalCard";
 import { Composer } from "./Composer";
-import { Message } from "./Message";
-import { mergeMessages, resultsById, toItems } from "./model";
+import { mergeMessages } from "./model";
 import { SlashButton, slashItems } from "./SlashMenu";
-import { Steps } from "./Steps";
+import { Transcript } from "./Transcript";
 import { Working } from "./Working";
 
 interface Props {
@@ -85,8 +84,6 @@ export function ChatView({ api, session, onSessionChange }: Props) {
   }, [api, session.id, load, onSessionChange]);
 
   const messages = useMemo(() => mergeMessages(transcript ?? [], liveMsgs), [transcript, liveMsgs]);
-  const results = useMemo(() => resultsById(messages), [messages]);
-  const items = useMemo(() => toItems(messages), [messages]);
 
   useEffect(() => {
     if (stick.current) bottom.current?.scrollIntoView({ block: "end" });
@@ -154,17 +151,7 @@ export function ChatView({ api, session, onSessionChange }: Props) {
         ) : messages.length === 0 ? (
           <div className="empty">No messages yet.</div>
         ) : (
-          items.map((it, n) =>
-            it.kind === "msg" ? (
-              <Message key={it.m.id} m={it.m} results={results} />
-            ) : it.kind === "text" ? (
-              <div key={it.key} className="msg assistant">
-                <Markdown text={it.text} />
-              </div>
-            ) : (
-              <Steps key={it.key} tools={it.tools} thinking={it.thinking} results={results} live={busy && n === items.length - 1} />
-            ),
-          )
+          <Transcript messages={messages} busy={busy} />
         )}
         {streamText && (
           <div className="msg assistant">

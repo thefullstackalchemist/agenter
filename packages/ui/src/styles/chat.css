@@ -194,3 +194,13 @@
 .mode-pick.mode-acceptEdits select { color: var(--accent); border-color: var(--accent); }
 .mode-pick.mode-plan select { color: var(--green); border-color: var(--green); }
 .mode-pick.mode-auto select { color: var(--amber); border-color: var(--amber); }
+
+/* The Agenters assistant: pinned row and its chat */
+.sessions.pinned { border-bottom: 1px solid var(--border); margin-bottom: 4px; padding-bottom: 4px; }
+.assistant-mark { width: 16px; height: 16px; flex: none; }
+.assistant-row kbd { margin-left: auto; font: 600 11px var(--mono); border: 1px solid var(--border); border-radius: 5px; padding: 0 5px; }
+.assistant-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.assistant-head { display: flex; align-items: center; gap: 12px; padding: 14px 28px; border-bottom: 1px solid var(--border); }
+.assistant-head > div { display: grid; }
+.assistant-head > button { margin-left: auto; }
+.assistant-logo { width: 26px; height: 26px; }

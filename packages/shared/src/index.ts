@@ -5,3 +5,4 @@ export * from "./usage.js";
 export * from "./desktop.js";
 export * from "./scouts.js";
 export * from "./connections.js";
+export * from "./assistant.js";

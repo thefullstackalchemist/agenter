@@ -8,6 +8,8 @@ import { HttpError, safeEqual, sendJson, serveStatic } from "./http.js";
 import { Router } from "./router.js";
 import { agentRoutes } from "./routes/agents.js";
 import { approvalRoutes } from "./routes/approvals.js";
+import { assistantRoutes } from "./routes/assistant.js";
+import { AssistantService } from "./assistant/service.js";
 import { chatRoutes } from "./routes/chat.js";
 import { ingestRoutes } from "./routes/ingest.js";
 import { miscRoutes } from "./routes/misc.js";
@@ -112,7 +114,7 @@ export function createDaemon(opts: DaemonOptions) {
     };
   }
 
-  const ctx: DaemonContext = {
+  const base: Omit<DaemonContext, "assistant"> = {
     store,
     adapters,
     config,
@@ -138,6 +140,7 @@ export function createDaemon(opts: DaemonOptions) {
       return n;
     },
   };
+  const ctx: DaemonContext = Object.assign(base, { assistant: new AssistantService(base, path.join(paths.home, "assistant.json"), broadcast) });
 
   // ---- history import: once at start, then every minute
   let historyTimer: NodeJS.Timeout | undefined;
@@ -182,6 +185,7 @@ export function createDaemon(opts: DaemonOptions) {
   connections.onFresh = (events) => void autofix.handle(events);
   scoutRoutes(router, ctx);
   patrolRoutes(router, ctx);
+  assistantRoutes(router, ctx);
   variantRoutes(router, ctx);
   connectionRoutes(router, ctx);
 
