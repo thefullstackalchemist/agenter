@@ -124,12 +124,25 @@ button.project-pill:hover { filter: brightness(0.96); }
   color: hsl(var(--pill-h) 55% 30%); background: hsl(var(--pill-h) 70% 90%);
 }
 .group-label:hover { filter: brightness(0.97); }
+.group-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.group-head .group-label { flex: 0 1 auto; min-width: 0; }
+.group-other {
+  flex: none; display: inline-flex; align-items: center; gap: 3px; border: 0; background: transparent; padding: 2px 4px; border-radius: 6px;
+  font: inherit; font-size: 11px; font-weight: 800; color: var(--muted); cursor: pointer;
+}
+.group-other:hover { background: var(--surface-2); color: var(--text); }
+.group-new {
+  flex: none; margin-left: auto; width: 22px; height: 22px; display: grid; place-items: center; border: 0; border-radius: 7px; padding: 0;
+  font: inherit; font-size: 16px; font-weight: 800; line-height: 1; cursor: pointer;
+  color: hsl(var(--pill-h) 55% 30%); background: hsl(var(--pill-h) 70% 90%); opacity: 0.55; transition: opacity 0.15s;
+}
+.group-head:hover .group-new, .group-new:focus-visible { opacity: 1; }
 .group-label .caret { width: 0; height: 0; border-left: 5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform 0.15s; }
 .project-group.open .group-label .caret { transform: rotate(90deg); }
 .group-chats { list-style: none; margin: 4px 0 0 9px; padding: 0 0 0 6px; border-left: 3px solid hsl(var(--pill-h) 60% 78%); }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .group-label { color: hsl(var(--pill-h) 75% 80%); background: hsl(var(--pill-h) 35% 24%); }
+  :root:not([data-theme="light"]) .group-label, :root:not([data-theme="light"]) .group-new { color: hsl(var(--pill-h) 75% 80%); background: hsl(var(--pill-h) 35% 24%); }
   :root:not([data-theme="light"]) .group-chats { border-left-color: hsl(var(--pill-h) 35% 38%); }
 }
-:root[data-theme="dark"] .group-label { color: hsl(var(--pill-h) 75% 80%); background: hsl(var(--pill-h) 35% 24%); }
+:root[data-theme="dark"] .group-label, :root[data-theme="dark"] .group-new { color: hsl(var(--pill-h) 75% 80%); background: hsl(var(--pill-h) 35% 24%); }
 :root[data-theme="dark"] .group-chats { border-left-color: hsl(var(--pill-h) 35% 38%); }

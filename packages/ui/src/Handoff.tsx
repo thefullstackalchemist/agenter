@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { go } from "./routes";
 import type { Api, RemoteEvent } from "./api";
 import { useAgents } from "./agents";
 import { setDraft } from "./chat/Composer";
@@ -91,7 +92,7 @@ export function HandoffControls(props: {
                 run("prepare", async () => {
                   const r = await props.prepare(isolated);
                   setDraft("new-chat", r.prompt);
-                  location.hash = `/new/${encodeURIComponent(r.cwd)}`;
+                  go.newChat(r.cwd);
                 })
               }
             >

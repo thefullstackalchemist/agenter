@@ -106,6 +106,8 @@ export interface Project {
   sessions: number;
   last_seen: string;
   live: number;
+  /** Chats per agent in this project. */
+  agents: Record<string, number>;
 }
 
 export interface ContextFile {
