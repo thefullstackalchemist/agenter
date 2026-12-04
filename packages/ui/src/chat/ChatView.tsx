@@ -34,6 +34,13 @@ export function ChatView({ api, session, onSessionChange }: Props) {
   const bottom = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const slash = useMemo(() => slashItems(agent?.commands, agent?.commandCatalog), [agent]);
+  const modes = agent?.modes ?? [];
+  const [mode, setMode] = useState(session.chat?.mode ?? modes[0]?.id ?? "default");
+  useEffect(() => void (session.chat?.mode && setMode(session.chat.mode)), [session.chat?.mode]);
+  const changeMode = (id: string) => {
+    setMode(id);
+    api.setChatMode(session.id, id).catch((e: Error) => setError(e.message));
+  };
 
   const load = useCallback(() => {
     api.transcript(session.id).then((m) => setTranscript(m ?? []), (e: Error) => setError(e.message));
@@ -53,7 +60,11 @@ export function ChatView({ api, session, onSessionChange }: Props) {
       const d = data as { sessionId?: string; event?: { type: string; [k: string]: unknown } } & Approval;
       if (type === "chat" && d.sessionId === session.id && d.event) {
         const ev = d.event;
-        if (ev.type === "delta") setStreamText((t) => t + String(ev.text ?? ""));
+        if (ev.type === "mode") {
+          // What the agent reports is the truth (it changes mode itself, e.g. on leaving plan mode).
+          if (typeof ev.mode === "string") setMode(ev.mode);
+          if (ev.error) setError(`Couldn't switch mode: ${String(ev.error)}`);
+        } else if (ev.type === "delta") setStreamText((t) => t + String(ev.text ?? ""));
         else if (ev.type === "message") {
           const m = ev.message as ChatMessage;
           setLiveMsgs((list) => (list.some((x) => x.id === m.id) ? list : [...list, m]));
@@ -95,7 +106,7 @@ export function ChatView({ api, session, onSessionChange }: Props) {
     setBusy(true);
     stick.current = true;
     try {
-      await api.chat({ sessionId: session.id, text, images: images.map((i) => ({ mediaType: i.mediaType, data: i.data })) });
+      await api.chat({ sessionId: session.id, text, images: images.map((i) => ({ mediaType: i.mediaType, data: i.data })), mode });
       onSessionChange();
     } catch (e) {
       setBusy(false);
@@ -181,6 +192,7 @@ export function ChatView({ api, session, onSessionChange }: Props) {
           slash={slash}
           prefill={prefill}
           draftKey={session.id}
+          mode={{ modes, value: mode, onChange: changeMode }}
         />
       ) : (
         <div className="terminal-banner muted">This conversation can't be continued from Agenters.</div>

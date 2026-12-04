@@ -65,5 +65,7 @@ export type ChatStreamEvent =
   /** The agent wants to use a tool and needs a yes/no from the user (answer with ChatRun.answerPermission). */
   | { type: "permission"; requestId: string; tool: string; summary: string; input: unknown }
   | { type: "turn_end"; ok: boolean; error?: string; costUsd?: number; durationMs?: number }
+  /** The permission mode now in effect (set by the user, or changed by the agent, e.g. on leaving plan mode); or why a change was refused. */
+  | { type: "mode"; mode?: string; error?: string }
   | { type: "stderr"; text: string }
   | { type: "exit"; code: number | null };

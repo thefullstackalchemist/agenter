@@ -12,7 +12,7 @@ import type { VariantService } from "./variants.js";
 /** A session row plus what the UI needs: live process, chat state and the computed activity. */
 export type DecoratedSession = SessionRow & {
   live: { pid: number; kind: string | null } | null;
-  chat: { active: boolean; busy: boolean };
+  chat: { active: boolean; busy: boolean; mode?: string };
   canChat: boolean;
   activity: SessionActivity;
 };

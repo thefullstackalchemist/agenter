@@ -19,6 +19,8 @@ interface Active {
   /** "Always allow" answers for the rest of this chat: tool names, or every tool. */
   allowTools: Set<string>;
   allowAll: boolean;
+  /** Permission mode in effect, as the agent last reported it. */
+  mode?: string;
 }
 
 const IDLE_CLOSE_MS = 15 * 60 * 1000;
@@ -58,20 +60,30 @@ export class ChatManager {
     return [...this.byKey.values()].find((a) => a.rowId === rowId);
   }
 
-  status(rowId: string): { active: boolean; busy: boolean } {
+  status(rowId: string): { active: boolean; busy: boolean; mode?: string } {
     const a = this.find(rowId);
-    return { active: !!a, busy: !!a?.busy };
+    return { active: !!a, busy: !!a?.busy, mode: a?.mode };
+  }
+
+  /** Switch a running chat's mode now (even mid-turn). False when it isn't running or can't switch. */
+  setMode(rowId: string, mode: string): boolean {
+    const a = this.find(rowId);
+    if (!a?.run.setMode) return false;
+    a.run.setMode(mode);
+    return true;
   }
 
   /**
    * Send to an existing run, or start one (resuming `resumeExternalId` when given). Returns the run key.
    * `allowTools` are approved without asking for this run (automation: file edits inside a variant copy).
+   * `mode` is the permission mode to work in: used to start the run, or switched to before this message.
    */
-  send(opts: { agent: string; text: string; attachments?: ChatAttachment[]; cwd: string; rowId?: string; resumeExternalId?: string; allowTools?: string[] }): string {
+  send(opts: { agent: string; text: string; attachments?: ChatAttachment[]; cwd: string; rowId?: string; resumeExternalId?: string; allowTools?: string[]; mode?: string }): string {
     const sent = { type: "user_sent", text: opts.text, images: opts.attachments?.length ?? 0 };
     const existing = opts.rowId ? this.find(opts.rowId) : undefined;
     if (existing) {
       for (const t of opts.allowTools ?? []) existing.allowTools.add(t);
+      if (opts.mode && opts.mode !== (existing.mode ?? "default")) existing.run.setMode?.(opts.mode);
       existing.busy = true;
       existing.lastActivity = Date.now();
       existing.run.send(opts.text, opts.attachments);
@@ -82,7 +94,7 @@ export class ChatManager {
     if (!adapter?.chat) throw new Error(`${opts.agent} does not support chat`);
     const avail = adapter.chat.available();
     if (!avail.ok) throw new Error(avail.reason);
-    const run = adapter.chat.start({ cwd: opts.cwd, resumeSessionId: opts.resumeExternalId, prompt: opts.text, attachments: opts.attachments });
+    const run = adapter.chat.start({ cwd: opts.cwd, resumeSessionId: opts.resumeExternalId, prompt: opts.text, attachments: opts.attachments, permissionMode: opts.mode });
     const active: Active = { runKey: crypto.randomUUID(), agent: opts.agent, rowId: opts.rowId, run, busy: true, lastActivity: Date.now(), abort: new AbortController(), allowTools: new Set(opts.allowTools), allowAll: false };
     this.byKey.set(active.runKey, active);
     this.broadcast("chat", { runKey: active.runKey, sessionId: active.rowId, event: sent });
@@ -131,6 +143,7 @@ export class ChatManager {
     }
     if (ev.type === "permission") void this.onPermission(a, ev);
     if (ev.type === "turn_end") a.busy = false;
+    if (ev.type === "mode" && ev.mode) a.mode = ev.mode;
     if (ev.type === "exit") {
       a.busy = false;
       a.abort.abort();

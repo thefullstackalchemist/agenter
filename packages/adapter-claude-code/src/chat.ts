@@ -4,9 +4,10 @@
  * each user message is one JSON line on stdin; each turn ends with a `result` line.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { ChatAttachment, ChatCapability, ChatRun, ChatStartOptions, ChatStreamEvent, ScoutRunOptions } from "@agenters/core";
+import type { ChatAttachment, ChatCapability, ChatMode, ChatRun, ChatStartOptions, ChatStreamEvent, ScoutRunOptions } from "@agenters/core";
 import { homeDir, platform } from "@agenters/core";
 import { toBlocks } from "./history.js";
 import { summarizeTool } from "./normalize.js";
@@ -27,9 +28,20 @@ function chatArgs(opts: ChatStartOptions): string[] {
   const args = [...STREAM_ARGS, "--permission-prompt-tool", "stdio"];
   if (opts.resumeSessionId) args.push("--resume", opts.resumeSessionId);
   if (opts.model) args.push("--model", opts.model);
-  if (opts.permissionMode) args.push("--permission-mode", opts.permissionMode);
+  if (opts.permissionMode && opts.permissionMode !== "default") args.push("--permission-mode", opts.permissionMode);
   return args;
 }
+
+/**
+ * Claude Code's permission modes offered in Agenters (Shift+Tab in its terminal UI). Left out on purpose:
+ * bypassPermissions (skips every check, including Agenters' approvals) and dontAsk (for scripts).
+ */
+export const CLAUDE_MODES: ChatMode[] = [
+  { id: "default", label: "Ask", description: "Asks before editing files and running commands." },
+  { id: "acceptEdits", label: "Accept edits", description: "Edits files without asking; commands still ask." },
+  { id: "plan", label: "Plan", description: "Reads and plans only; changes nothing until you approve the plan." },
+  { id: "auto", label: "Auto", description: "Claude Code approves safe actions itself and asks about risky ones." },
+];
 
 /** Built-in tools a scout gets: read and search files, nothing else. */
 export const SCOUT_TOOLS = ["Read", "Grep", "Glob"];
@@ -124,6 +136,16 @@ class ClaudeChatRun implements ChatRun {
     this.proc.stdin.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: requestId, response } }) + "\n");
   }
 
+  private modeRequests = new Set<string>();
+
+  /** `set_permission_mode` control request (the Agent SDK's setPermissionMode); Claude Code confirms with a status message. */
+  setMode(mode: string): void {
+    if (!this.proc || this.proc.exitCode !== null) return;
+    const id = `mode-${crypto.randomUUID()}`;
+    this.modeRequests.add(id);
+    this.proc.stdin.write(JSON.stringify({ type: "control_request", request_id: id, request: { subtype: "set_permission_mode", mode } }) + "\n");
+  }
+
   interrupt(): void {
     if (this.proc?.pid) platform.interrupt(this.proc.pid);
   }
@@ -155,6 +177,8 @@ class ClaudeChatRun implements ChatRun {
   private handle(o: Record<string, unknown>) {
     switch (o.type) {
       case "system":
+        // The mode in effect: reported at start and whenever it changes (by us, or by Claude leaving plan mode).
+        if ((o.subtype === "init" || o.subtype === "status") && typeof o.permissionMode === "string") this.emit({ type: "mode", mode: o.permissionMode });
         if (o.subtype === "init" && typeof o.session_id === "string") {
           this.sessionId = o.session_id;
           if (!this.announced) {
@@ -163,6 +187,12 @@ class ClaudeChatRun implements ChatRun {
           }
         }
         break;
+      case "control_response": {
+        const r = o.response as { subtype?: string; request_id?: string; error?: string } | undefined;
+        if (!r?.request_id || !this.modeRequests.delete(r.request_id)) break;
+        if (r.subtype === "error") this.emit({ type: "mode", error: r.error ?? "Claude Code refused the mode change." });
+        break;
+      }
       case "control_request": {
         const req = o.request as { subtype?: string; tool_name?: string; input?: unknown; description?: string } | undefined;
         if (req?.subtype !== "can_use_tool" || typeof o.request_id !== "string") break;

@@ -15,6 +15,7 @@ export function NewChat({ api, projects, project }: { api: Api; projects: Projec
   const [agentId, setAgentId] = useState<string | undefined>();
   const agent = chatAgents.find((a) => a.id === agentId) ?? chatAgents[0];
   const name = agent?.displayName ?? "The agent";
+  const [mode, setMode] = useState<string | undefined>();
   const [asVariant, setAsVariant] = useState(false);
   const [branch, setBranch] = useState("");
   const [start, setStart] = useState<"head" | "default">("head");
@@ -90,6 +91,7 @@ export function NewChat({ api, projects, project }: { api: Api; projects: Projec
       {error && <div className="chat-error">{error}</div>}
       <div className="new-chat-composer">
         <Composer draftKey="new-chat"
+          mode={agent ? { modes: agent.modes ?? [], value: mode ?? agent.modes?.[0]?.id ?? "default", onChange: setMode } : undefined}
           busy={!!starting && !error}
           autoFocus
           placeholder={`What should ${name} do?`}
@@ -105,7 +107,7 @@ export function NewChat({ api, projects, project }: { api: Api; projects: Projec
                 if (!branch.trim()) throw new Error("Name the variant's branch.");
                 dir = (await api.createVariant({ project: cwd, branch: branch.trim(), start })).path;
               }
-              const r = await api.chat({ cwd: dir, agent: agent?.id, text, images: images.map((i) => ({ mediaType: i.mediaType, data: i.data })) });
+              const r = await api.chat({ cwd: dir, agent: agent?.id, text, images: images.map((i) => ({ mediaType: i.mediaType, data: i.data })), mode });
               setStarting(r.runKey);
             } catch (e) {
               setError((e as Error).message);

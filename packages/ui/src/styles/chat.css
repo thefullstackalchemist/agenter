@@ -183,3 +183,14 @@
 .steps-body { border-top: 1px solid var(--border); padding: 8px; display: grid; gap: 6px; }
 .steps-body .thinking { margin: 0; }
 .approval-actions { flex-wrap: wrap; }
+
+/* Chat mode (Claude Code permission modes) */
+.mode-pick { align-self: flex-end; display: flex; }
+.mode-pick select {
+  appearance: none; -webkit-appearance: none; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2, transparent);
+  color: var(--muted); font: inherit; font-size: 12px; font-weight: 700; padding: 5px 12px; height: 32px; cursor: pointer;
+}
+.mode-pick select:hover { color: var(--text); }
+.mode-pick.mode-acceptEdits select { color: var(--accent); border-color: var(--accent); }
+.mode-pick.mode-plan select { color: var(--green); border-color: var(--green); }
+.mode-pick.mode-auto select { color: var(--amber); border-color: var(--amber); }
