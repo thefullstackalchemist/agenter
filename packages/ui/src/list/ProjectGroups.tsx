@@ -84,10 +84,15 @@ export function ProjectGroups({
           <li key={dir} className={`project-group ${open ? "open" : ""}`} data-project={dir} style={{ "--pill-h": String(hueOf(dir)) } as CSSProperties}>
             <div className="group-head">
               <button className="group-label" aria-expanded={open} title={dir} onClick={() => setOpen(dir, !open)}>
-                <span className="caret" aria-hidden="true" />
+                <span className="group-caret" aria-hidden="true" />
                 {baseName(dir) || "No project"}
                 {busy && !open && <AgentGlyph brand={agents.brand(busy.agent)} size={13} active />}
               </button>
+              {dir && (
+                <button className="group-new" title={`New chat in ${baseName(dir)}${agent ? ` with ${agents.get(agent)?.displayName ?? agent}` : ""}`} aria-label={`New chat in ${baseName(dir)}`} onClick={() => go.newChat(dir, agent ?? undefined)}>
+                  +
+                </button>
+              )}
               {others.map(([id, n]) => {
                 const name = agents.get(id)?.displayName ?? id;
                 return (
@@ -97,11 +102,6 @@ export function ProjectGroups({
                   </button>
                 );
               })}
-              {dir && (
-                <button className="group-new" title={`New chat in ${baseName(dir)}`} aria-label={`New chat in ${baseName(dir)}`} onClick={() => go.newChat(dir, agent ?? undefined)}>
-                  +
-                </button>
-              )}
             </div>
             {open && (
               <ul className="group-chats">
