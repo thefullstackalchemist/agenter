@@ -21,6 +21,9 @@ const MAX_STEPS = 8;
 /** Messages sent to the model: the recent conversation is enough, and small models have small contexts. */
 const CONTEXT_MESSAGES = 40;
 const APPROVAL_TIMEOUT_SEC = 60 * 60;
+/** A reply that says it's about to do something, rather than an answer. */
+const PROMISE = /\b(I'?ll|I will|let me|let's|I'?m (going to|checking|fetching|looking))\b[^.?!]*[.…:]?\s*$/i;
+const NUDGE = "You said you'd do something but didn't call a tool. Call the tool now, or answer if you already can.";
 
 export class AssistantService {
   private history: Entry[];
@@ -70,11 +73,20 @@ export class AssistantService {
       const p = this.ctx.config.provider!;
       const provider = { baseUrl: p.baseUrl, model: p.model, key: this.ctx.secrets.get(providerAccount(p.kind)) };
       const tools = Object.values(this.tools).map((t) => t.lc);
+      let nudged = false;
+      let remind = false;
       for (let step = 0; step < MAX_STEPS && !signal.aborted; step++) {
         this.set({ activity: "Thinking…" });
-        const reply = await complete(provider, [{ role: "system", content: this.systemPrompt() }, ...this.context()], tools, signal);
+        const reminder: LlmMessage[] = remind ? [{ role: "system", content: NUDGE }] : [];
+        remind = false;
+        const reply = await complete(provider, [{ role: "system", content: this.systemPrompt() }, ...this.context(), ...reminder], tools, signal);
         this.push(reply);
-        if (!reply.tool_calls) return;
+        if (!reply.tool_calls) {
+          // Small models often announce a tool call ("Let me check…") and stop. Remind them once, to the model only.
+          if (nudged || !PROMISE.test(reply.content ?? "")) return;
+          nudged = remind = true;
+          continue;
+        }
         for (const call of reply.tool_calls) {
           if (signal.aborted) break;
           this.push({ role: "tool", tool_call_id: call.id, content: await this.call(call.name, call.args, signal) });

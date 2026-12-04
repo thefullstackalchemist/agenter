@@ -30,13 +30,14 @@ describe("Agenters assistant", () => {
   afterEach(() => (daemon?.close(), model?.close()));
 
   it("answers with tools, corrects bad ids, and acts only once approved", async () => {
-    model = await fakeModel([
+    const script: unknown[] = [
       call("list_chats", { status: "working" }),
       { role: "assistant", content: "One chat is working: Fix login redirect." },
       call("send_to_chat", { chat_id: "c1", message: "add tests" }, "bad"),
       call("send_to_chat", { chat_id: "fake:s1", message: "also add tests" }, "good"),
       { role: "assistant", content: "Sent." },
-    ]);
+    ];
+    model = await fakeModel(script);
     const sent: string[] = [];
     const run: ChatRun = { sessionId: "s1", pid: undefined, send: (t) => void sent.push(t), interrupt() {}, close() {}, on: () => () => {} };
     const adapter: AgentAdapter = { id: "fake", displayName: "Fake", chat: { available: () => ({ ok: true, command: "fake" }), start: (o) => (sent.push(o.prompt ?? ""), run) } };
@@ -81,6 +82,27 @@ describe("Agenters assistant", () => {
     s = await idle();
     expect(sent).toEqual(["also add tests"]);
     expect(s.messages.at(-1).blocks[0].text).toBe("Sent.");
+
+    // A reply that only announces a tool call gets one reminder (to the model only), then the tool runs.
+    model.requests.length = 0;
+    script.push(
+      { role: "assistant", content: "Let me check the chats in that project." },
+      call("list_chats", {}, "after-nudge"),
+      { role: "assistant", content: "One chat: Fix login redirect." },
+    );
+    await api("POST", "/api/assistant", { text: "anything in the login project?" });
+    s = await idle();
+    expect(model.requests).toHaveLength(3);
+    expect(model.requests[1]!.messages.at(-1)).toMatchObject({ role: "system", content: expect.stringMatching(/didn't call a tool/) });
+    expect(model.requests[2]!.messages.at(-1)).toMatchObject({ role: "tool" }); // only once
+    expect(s.messages.at(-1).blocks[0].text).toBe("One chat: Fix login redirect.");
+    expect(JSON.stringify(s.messages)).not.toMatch(/didn't call a tool/);
+    // A plain answer isn't nudged.
+    model.requests.length = 0;
+    script.push({ role: "assistant", content: "Hi! Ask me about your chats." });
+    await api("POST", "/api/assistant", { text: "hi" });
+    await idle();
+    expect(model.requests).toHaveLength(1);
 
     // Without a model: a clear message.
     delete config.provider;
