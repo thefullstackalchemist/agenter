@@ -8,6 +8,7 @@ Agenters records every **Claude Code** session through hooks into a local SQLite
 - **Projects bar**: every folder you've used Claude in (grouped by git root), as filters at the top.
 - **All your chats**: sessions from before Agenters was installed are imported from Claude Code's own history.
 - **Live terminal chats**: sessions open in a terminal are marked live and can be watched. **Continue here** closes the terminal copy (after you confirm) and carries on in Agenters.
+- **Variants**: spin up a parallel take on the same task. Each variant gets its own git worktree (under `~/.agenters/variants/`) on its own branch, so agents can try different approaches side by side without stepping on each other or your checkout.
 - **Changes**: every file edit in a session, grouped by file, as diffs.
 - **Context**: memory files (CLAUDE.md, auto-memory), the session's temporary files, and folder access.
 - **Notch island** (macOS): a small black island around the notch shows what's running, expands with Approve / Deny when Claude needs permission, and tells you when a chat finishes.
