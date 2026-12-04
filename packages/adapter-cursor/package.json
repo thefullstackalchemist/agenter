@@ -14,7 +14,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "2.7.0",
     "@agenters/adapter-claude-code": "workspace:*",
-    "@agenters/core": "workspace:*"
+    "@agenters/core": "workspace:*",
+    "zod": "4.6.6"
   }
 }
