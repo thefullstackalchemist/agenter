@@ -21,7 +21,8 @@ describe("assistant repo tools", () => {
     const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "assistant-repo-")));
     const remote = path.join(tmp, "remote.git");
     g(tmp, "init", "--bare", "-q", remote);
-    const clone = path.join(tmp, "shop");
+    // The project folder is named differently from the repo, as often happens.
+    const clone = path.join(tmp, "storefront");
     fs.mkdirSync(clone);
     g(clone, "init", "-q");
     fs.writeFileSync(path.join(clone, "a.txt"), "1\n");
@@ -54,7 +55,9 @@ describe("assistant repo tools", () => {
 
     // "Does shop have any pipeline failures?"
     expect(await call("repo_events", { repo: "shop", kind: "ci_failed" })).toEqual([expect.objectContaining({ id: "ci1", type: "ci.failed", pipeline: "Tests", branch: "feat/a" })]);
-    await expect(call("repo_events", { repo: "nope" })).rejects.toThrow(/isn't a watched repo. Watched repos: o\/shop/);
+    await expect(call("repo_events", { repo: "nope" })).rejects.toThrow(/isn't a watched repo or a project. Watched repos: o\/shop.*Settings → Connections/);
+    // Asked by the project's name: matched to the repo through the clone's remote.
+    expect(await call("repo_events", { repo: "storefront", kind: "ci_failed" })).toEqual([expect.objectContaining({ id: "ci1" })]);
 
     // "Fix the comment": what you approve says where it runs; your checkout and the PR branch stay as they are.
     const summary = await tools.fix_failure!.describe!({ event_id: "pr1" });

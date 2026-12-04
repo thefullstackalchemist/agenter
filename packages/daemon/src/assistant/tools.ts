@@ -105,13 +105,23 @@ function watchedRepos(ctx: ToolCtx): string[] {
   return all;
 }
 
-/** Watched repos matching "owner/name" or just "name". */
-function repos(ctx: ToolCtx, name: string): string[] {
+/**
+ * Watched repos matching "owner/name", just "name", or a project whose clone points at them (the folder and
+ * the repo are often named differently, e.g. a project "agenters" cloned from "owner/agenter").
+ */
+async function repos(ctx: ToolCtx, name: string): Promise<string[]> {
   const all = watchedRepos(ctx);
   const n = name.toLowerCase();
   const hit = all.filter((r) => r.toLowerCase() === n || r.toLowerCase().split("/").pop() === n);
-  if (!hit.length) throw new ToolError(`"${name}" isn't a watched repo. Watched repos: ${all.join(", ")}.`);
-  return hit;
+  if (hit.length) return hit;
+  const dir = projects(ctx).find((p) => p.name.toLowerCase() === n || p.dir === name)?.dir;
+  if (dir) {
+    for (const c of ctx.connections.list())
+      for (const r of c.repos) if ((await findClones([dir], webHost(c.baseUrl), r)).length) hit.push(r);
+    if (hit.length) return hit;
+    throw new ToolError(`The project "${name}" isn't cloned from a watched repo. Watched repos: ${all.join(", ")}. Repos are added in Settings → Connections (you can't add them).`);
+  }
+  throw new ToolError(`"${name}" isn't a watched repo or a project. Watched repos: ${all.join(", ")}. Repos are added in Settings → Connections (you can't add them).`);
 }
 
 function eventView(e: RemoteEvent) {
@@ -241,12 +251,12 @@ export function assistantTools(ctx: ToolCtx): Record<string, Tool> {
       "repo_events",
       "Recent events on the user's watched GitHub/Bitbucket repos: failed or passed CI pipelines, PR comments, reviews, merge conflicts. Newest first.",
       z.object({
-        repo: z.string().optional().describe("Repo name, e.g. agenters or owner/agenters"),
+        repo: z.string().optional().describe("Repo or project name; leave out for all watched repos"),
         kind: z.enum(Object.keys(EVENT_KINDS) as [keyof typeof EVENT_KINDS, ...(keyof typeof EVENT_KINDS)[]]).optional().describe("ci_failed for pipeline failures"),
         limit: z.number().int().min(1).max(30).optional(),
       }),
       async (a) => {
-        const wanted = a.repo ? repos(ctx, a.repo) : watchedRepos(ctx);
+        const wanted = a.repo ? await repos(ctx, a.repo) : watchedRepos(ctx);
         const type = a.kind ? EVENT_KINDS[a.kind] : undefined;
         const list = ctx.connections
           .events({ type, limit: 200 })
