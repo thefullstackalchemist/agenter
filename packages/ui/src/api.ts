@@ -361,7 +361,11 @@ export class Api {
   eventClones(id: string) {
     return this.req<{ clones: { path: string; remote: string }[]; remembered: string | null }>(`/api/remote-events/${encodeURIComponent(id)}/clones`);
   }
-  prepareHandoff(id: string, body: { folder: string; isolated: boolean }) {
+  /** Where a fix can go: your chats in this repo (with their branches), and the folder's branch and who's working in it. */
+  handoffTargets(id: string, folder: string) {
+    return this.req<HandoffTargets>(`/api/remote-events/${encodeURIComponent(id)}/targets?folder=${encodeURIComponent(folder)}`);
+  }
+  prepareHandoff(id: string, body: { folder?: string; isolated?: boolean; sessionId?: string }) {
     return this.req<{ cwd: string; prompt: string; handoff: NonNullable<RemoteEvent["handoff"]> }>(`/api/remote-events/${encodeURIComponent(id)}/prepare`, { method: "POST", body: JSON.stringify(body) });
   }
   pushHandoff(id: string) {
@@ -467,4 +471,12 @@ export class Api {
       ctrl?.abort();
     };
   }
+}
+
+/** GET /api/remote-events/:id/targets */
+export interface HandoffTargets {
+  /** The branch the event is about (a failed pipeline: the branch it ran on). */
+  branch: string | null;
+  folder: { path: string; branch: string | null; working: { id: string; name: string | null; agent: string }[] } | null;
+  chats: { id: string; name: string | null; agent: string; activity: SessionActivity; cwd: string | null; branch: string | null; inTerminal: boolean }[];
 }
