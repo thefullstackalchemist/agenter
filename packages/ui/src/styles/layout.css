@@ -146,3 +146,13 @@ button.project-pill:hover { filter: brightness(0.96); }
 }
 :root[data-theme="dark"] .group-label, :root[data-theme="dark"] .group-new { color: hsl(var(--pill-h) 75% 80%); background: hsl(var(--pill-h) 35% 24%); }
 :root[data-theme="dark"] .group-chats { border-left-color: hsl(var(--pill-h) 35% 38%); }
+
+/* The Agenters tab: its chat, scouts, activity. */
+.hub-section { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px 4px; }
+.hub-section h3 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.hub-add { padding: 3px 10px; font-size: 12.5px; }
+.hub-empty { padding: 2px 18px 6px; margin: 0; }
+.hub-row { display: flex; align-items: center; gap: 10px; }
+.hub-text { display: grid; min-width: 0; gap: 1px; }
+.hub-text .name { font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hub-text small { font-size: 12px; }

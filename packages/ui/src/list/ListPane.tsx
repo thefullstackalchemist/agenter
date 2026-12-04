@@ -2,15 +2,15 @@ import { useState } from "react";
 import type { Api, Project, Session } from "../api";
 import type { Route } from "../routes";
 import { usePendingVariants } from "../VariantProgress";
-import { AgentTabs } from "./AgentTabs";
-import { AssistantRow } from "./AssistantRow";
+import { AgentTabs, HUB_TAB } from "./AgentTabs";
+import { HubList } from "./HubList";
 import { FILTER_LABEL, ListToolbar, matches, type Filter } from "./ListToolbar";
 import { PreparingRows } from "./PreparingRows";
 import { ProjectGroups } from "./ProjectGroups";
 
 /**
- * The left-hand pane: agent tabs and the toolbar on top, then the Agenters assistant, variants being made,
- * and the chats grouped by project.
+ * The left-hand pane: the tabs on top; under an agent tab (or All), the toolbar, variants being made and the
+ * chats grouped by project; under the Agenters tab, its own chat, scouts and activity.
  */
 export function ListPane({
   api,
@@ -32,13 +32,21 @@ export function ListPane({
   const [filter, setFilter] = useState<Filter>("all");
   const preparing = usePendingVariants(api);
   const shown = sessions.filter((s) => matches(filter, s.activity));
+  if (agent === HUB_TAB)
+    return (
+      <section className="pane list-pane">
+        <div className="list-head">
+          <AgentTabs withChats={agentsWithChats} selected={agent} onChange={onAgent} />
+        </div>
+        <HubList api={api} route={route} />
+      </section>
+    );
   return (
     <section className="pane list-pane">
       <div className="list-head">
         <AgentTabs withChats={agentsWithChats} selected={agent} onChange={onAgent} />
         <ListToolbar sessions={sessions} filter={filter} onFilter={setFilter} />
       </div>
-      <AssistantRow api={api} selected={route.name === "assistant"} />
       <PreparingRows variants={preparing} selected={route.name === "variant" ? route.id : undefined} />
       {shown.length > 0 ? (
         <ProjectGroups sessions={shown} selectedId={route.name === "session" ? route.id : undefined} projects={projects} agent={agent} onAgent={onAgent} />

@@ -7,6 +7,7 @@ import { DetailPane } from "./layout/DetailPane";
 import { Resizer, useListWidth } from "./layout/Resizer";
 import { TopBar } from "./layout/TopBar";
 import { ListPane } from "./list/ListPane";
+import { HUB_TAB } from "./list/AgentTabs";
 import { useRoute } from "./routes";
 import { useStoredString } from "./storage";
 import { useLiveUpdates, useSessions } from "./useSessions";
@@ -26,8 +27,8 @@ export function App() {
 /** The app: top bar, then the chat list | the page you're on. */
 function Shell({ api }: { api: Api }) {
   const route = useRoute();
-  const [agent, setAgent] = useStoredString("agenters.agent"); // the agent tab (null: every agent)
-  const { sessions, projects, agentCounts, error, reload } = useSessions(api, agent);
+  const [agent, setAgent] = useStoredString("agenters.agent"); // the tab: an agent, HUB_TAB, or null for every agent
+  const { sessions, projects, agentCounts, error, reload } = useSessions(api, agent === HUB_TAB ? null : agent);
   const { connected, tick } = useLiveUpdates(api, reload);
   const [listWidth, setListWidth] = useListWidth();
   const hooksMissing = useHooksMissing(api);
@@ -36,7 +37,7 @@ function Shell({ api }: { api: Api }) {
 
   // The agent has no chats any more (all deleted): back to every agent.
   useEffect(() => {
-    if (agent && agentCounts.length && !agentCounts.some((a) => a.agent === agent)) setAgent(null);
+    if (agent && agent !== HUB_TAB && agentCounts.length && !agentCounts.some((a) => a.agent === agent)) setAgent(null);
   }, [agent, agentCounts]);
 
   return (

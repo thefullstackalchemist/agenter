@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Api } from "../api";
 import { go, type Route } from "../routes";
 import { HubLogo } from "../components/HubLogo";
 import { ThemeSwitch } from "../ThemeSwitch";
 import { UsageMeters } from "../UsageMeter";
+import { useUnread } from "../useUnread";
 
 /** The bar across the top: brand, search, sections, usage meters, connection and theme. */
 export function TopBar({ api, route, connected }: { api: Api; route: Route; connected: boolean }) {
@@ -48,19 +49,4 @@ export function TopBar({ api, route, connected }: { api: Api; route: Route; conn
       <ThemeSwitch />
     </header>
   );
-}
-
-/** Unread activity: news from connected repos plus beacons. */
-function useUnread(api: Api): number {
-  const [remote, setRemote] = useState(0);
-  const [beacons, setBeacons] = useState(0);
-  useEffect(() => {
-    api.connections().then((r) => setRemote(r.unread), () => {});
-    api.beacons().then((r) => setBeacons(r.unread), () => {});
-    return api.subscribe((type, data) => {
-      if (type === "remote" || type === "remote.read") setRemote((data as { unread: number }).unread);
-      if (type === "beacons" || type === "beacon") setBeacons((data as { unread: number }).unread);
-    });
-  }, [api]);
-  return remote + beacons;
 }
