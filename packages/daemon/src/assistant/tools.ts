@@ -1,35 +1,48 @@
 /**
- * What the Agenters assistant can do. Reading (chats, projects, scouts) runs right away; acting (starting or
- * messaging a chat) is described first and only runs once you approve it, through the usual approvals.
- * Arguments come from a model, so each tool checks them and answers mistakes with a hint the model can use.
+ * What the Agenters assistant can do, as LangChain tools with zod schemas (the model sees the schemas; its
+ * arguments are checked against them before anything runs). Reading (chats, projects, repo events, scouts)
+ * runs right away; acting (starting or messaging a chat, fixing a failure) is described first and only runs
+ * once you approve it, through the usual approvals. Mistakes come back as hints the model can use.
  */
 import path from "node:path";
-import { isSafeBranch } from "../githost/git.js";
+import { tool, type StructuredToolInterface } from "@langchain/core/tools";
+import { z } from "zod";
+import { ACTIONABLE_EVENTS, type RemoteEvent } from "@agenters/core";
 import type { DaemonContext } from "../context.js";
+import { findClones, isSafeBranch, webHost } from "../githost/git.js";
+import { buildPrompt } from "../githost/handoff.js";
 import { defaultChatAgent, sendToSession } from "../services/chat-send.js";
 import { beginVariantChat, firstChat } from "../services/variant-chat.js";
-import type { ToolSpec } from "./llm.js";
 
-export type ToolCtx = Pick<DaemonContext, "store" | "decorate" | "chats" | "variants" | "adapters" | "live" | "drivenSessions" | "scouts" | "scoutStore" | "log">;
-type Args = Record<string, unknown>;
+export type ToolCtx = Pick<DaemonContext, "store" | "decorate" | "chats" | "variants" | "adapters" | "live" | "drivenSessions" | "scouts" | "scoutStore" | "connections" | "log">;
 
 /** A mistake in the arguments: told to the model so it can correct itself. */
 export class ToolError extends Error {}
 
 export interface Tool {
-  spec: ToolSpec;
+  lc: StructuredToolInterface;
+  schema: z.ZodObject;
   /** Acting tools: what you're asked to approve. Throws ToolError for bad arguments, before asking. */
-  describe?: (a: Args) => string;
+  describe?: (a: Record<string, unknown>) => string | Promise<string>;
   /** Shown while it runs, e.g. "Asking Mongo scout…". */
-  activity?: (a: Args) => string;
-  run: (a: Args) => Promise<unknown>;
+  activity?: (a: Record<string, unknown>) => string;
 }
 
-const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
-const spec = (name: string, description: string, properties: Record<string, unknown>, required: string[] = []): ToolSpec => ({
-  type: "function",
-  function: { name, description, parameters: { type: "object", properties, required } },
-});
+/** A LangChain tool whose result goes back to the model as JSON. */
+function define<S extends z.ZodObject>(
+  name: string,
+  description: string,
+  schema: S,
+  run: (a: z.infer<S>) => Promise<unknown>,
+  extra: { describe?: (a: z.infer<S>) => string | Promise<string>; activity?: (a: z.infer<S>) => string } = {},
+): Tool {
+  return {
+    lc: tool(async (a: z.infer<S>) => JSON.stringify(await run(a)), { name, description, schema }),
+    schema,
+    describe: extra.describe as Tool["describe"],
+    activity: extra.activity as Tool["activity"],
+  };
+}
 
 /** Your projects, by folder name. */
 function projects(ctx: ToolCtx) {
@@ -82,98 +95,203 @@ function startChat(ctx: ToolCtx, agent: string, text: string, cwd: string): Prom
   });
 }
 
+// ---- repo events (CI, PR comments and reviews) from your connections
+
+const EVENT_KINDS = { ci_failed: "ci.failed", ci_passed: "ci.passed", pr_comment: "pr.comment", pr_review: "pr.review", pr_conflict: "pr.conflict", review_requested: "pr.review_requested" } as const;
+
+function watchedRepos(ctx: ToolCtx): string[] {
+  const all = [...new Set(ctx.connections.list().flatMap((c) => c.repos))];
+  if (!all.length) throw new ToolError("No repos are connected. The user can connect GitHub or Bitbucket in Settings → Connections.");
+  return all;
+}
+
+/** Watched repos matching "owner/name" or just "name". */
+function repos(ctx: ToolCtx, name: string): string[] {
+  const all = watchedRepos(ctx);
+  const n = name.toLowerCase();
+  const hit = all.filter((r) => r.toLowerCase() === n || r.toLowerCase().split("/").pop() === n);
+  if (!hit.length) throw new ToolError(`"${name}" isn't a watched repo. Watched repos: ${all.join(", ")}.`);
+  return hit;
+}
+
+function eventView(e: RemoteEvent) {
+  return {
+    id: e.id,
+    repo: e.repo,
+    type: e.type,
+    at: e.at,
+    pr: e.pr ? `#${e.pr.number}${e.pr.title ? ` ${e.pr.title}` : ""}` : undefined,
+    branch: e.ci?.branch ?? e.pr?.branch,
+    pipeline: e.ci?.name,
+    author: e.author,
+    // Other people's text: shortened, and marked as data by the system prompt.
+    text: e.type.startsWith("pr.") ? e.body?.slice(0, 300) : undefined,
+    url: e.url,
+    handedOff: e.handoff ? (e.handoff.sessionId ? `to chat ${e.handoff.sessionId}` : "yes") : undefined,
+  };
+}
+
+function event(ctx: ToolCtx, id: string) {
+  const e = ctx.connections.getEvent(id);
+  if (!e) throw new ToolError(`Unknown event "${id}". Use repo_events to get an event's id first.`);
+  return e;
+}
+
+/** Where a fix for this event would run: a new branch from the event's branch, in a variant of your clone. */
+async function fixPlan(ctx: ToolCtx, e: RemoteEvent) {
+  if (!ACTIONABLE_EVENTS.includes(e.type)) throw new ToolError(`A ${e.type} event has nothing to fix.`);
+  const from = e.pr?.branch ?? e.ci?.branch;
+  if (!isSafeBranch(from)) throw new ToolError("This event has no usable branch.");
+  const conn = ctx.connections.get(e.connectionId);
+  if (!conn) throw new ToolError("The connection for this repo is gone.");
+  const remembered = ctx.connections.rememberedClone(conn.id, e.repo);
+  const dirs = [...(remembered ? [remembered] : []), ...ctx.store.listProjects().map((p) => p.project_dir)];
+  const [clone] = await findClones(dirs, webHost(conn.baseUrl), e.repo);
+  if (!clone) throw new ToolError(`There's no local clone of ${e.repo} among the user's projects. They can use “Fix with…” in the Activity tab to pick one.`);
+  const branch = `fix-${e.type === "ci.failed" ? "ci" : e.type === "pr.conflict" ? "merge" : "review"}/${from}-${Date.now().toString(36).slice(-4)}`;
+  return { clone, from, branch };
+}
+
 export function assistantTools(ctx: ToolCtx): Record<string, Tool> {
   const agentName = () => ctx.adapters.get(defaultChatAgent(ctx) ?? "")?.displayName ?? "the agent";
-  return {
-    list_projects: {
-      spec: spec("list_projects", "List the user's projects and how many chats each has.", {}),
-      run: async () => projects(ctx).map(({ dir: _d, ...p }) => p),
-    },
-    list_chats: {
-      spec: spec("list_chats", "List agent chats, most recent first. Optionally only one project's, or only those with a status.", {
-        project: { type: "string", description: "Project name" },
-        status: { type: "string", enum: ["working", "waiting", "idle", "ended"], description: "waiting = needs the user" },
+  const list = [
+    define("list_projects", "List the user's projects and how many chats each has.", z.object({}), async () => projects(ctx).map(({ dir: _d, ...p }) => p)),
+
+    define(
+      "list_chats",
+      "List agent chats, most recent first. Optionally only one project's, or only those with a status.",
+      z.object({
+        project: z.string().optional().describe("Project name"),
+        status: z.enum(["working", "waiting", "idle", "ended"]).optional().describe("waiting = needs the user"),
       }),
-      run: async (a) => {
-        const p = str(a.project) ? project(ctx, str(a.project)) : undefined;
-        const want = STATUS_MATCH[str(a.status)];
+      async (a) => {
+        const p = a.project ? project(ctx, a.project) : undefined;
+        const want = a.status ? STATUS_MATCH[a.status] : undefined;
         return ctx.store
           .listSessions({ projectDir: p?.dir, limit: 200 })
           .map((s) => chatView(ctx, s.id)!)
           .filter((c) => !want || want.includes(c.status))
           .slice(0, 25);
       },
-    },
-    find_chats: {
-      spec: spec("find_chats", "Search chats by what they are about (title, messages, branch). Use it to get a chat's id.", { query: { type: "string" } }, ["query"]),
-      run: async (a) => {
-        const q = str(a.query);
-        if (!q) throw new ToolError("Give a query.");
-        let ids: string[] = [];
-        try {
-          ids = ctx.store.search(q, 20).map((h) => h.session.id);
-        } catch {
-          /* query syntax the index rejects: fall back to titles and branches */
-        }
-        const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-        const byTitle = ctx.store
-          .listSessions({ limit: 500 })
-          .filter((s) => words.every((w) => `${s.name ?? ""} ${s.git_branch ?? ""}`.toLowerCase().includes(w)))
-          .map((s) => s.id);
-        return [...new Set([...byTitle, ...ids])].slice(0, 10).map((id) => chatView(ctx, id)).filter(Boolean);
-      },
-    },
-    start_chat: {
-      spec: spec(
-        "start_chat",
-        "Start a coding agent on a task in a project. Only give variant_branch when the user asks for a variant or a new branch: it then works in its own copy of the project on that branch.",
-        { project: { type: "string" }, task: { type: "string", description: "What the agent should do, in the user's words" }, variant_branch: { type: "string" } },
-        ["project", "task"],
-      ),
-      describe: (a) => {
-        const p = project(ctx, str(a.project));
-        const task = str(a.task);
-        if (!task) throw new ToolError("Say what the agent should do (task).");
-        const b = str(a.variant_branch);
-        if (b && !isSafeBranch(b)) throw new ToolError(`"${b}" isn't a valid branch name.`);
-        return b ? `Start ${agentName()} in a new variant of ${p.name} on branch ${b}: “${task}”` : `Start ${agentName()} in ${p.name}: “${task}”`;
-      },
-      run: async (a) => {
-        const p = project(ctx, str(a.project));
-        const b = str(a.variant_branch);
-        const chat = firstChat(ctx, { text: str(a.task) });
-        if (b) {
-          const v = await beginVariantChat(ctx, { project: p.dir, branch: b }, chat);
+    ),
+
+    define("find_chats", "Search chats by what they are about (title, messages, branch). Use it to get a chat's id.", z.object({ query: z.string().min(1) }), async ({ query }) => {
+      let ids: string[] = [];
+      try {
+        ids = ctx.store.search(query, 20).map((h) => h.session.id);
+      } catch {
+        /* query syntax the index rejects: fall back to titles and branches */
+      }
+      const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+      const byTitle = ctx.store
+        .listSessions({ limit: 500 })
+        .filter((s) => words.every((w) => `${s.name ?? ""} ${s.git_branch ?? ""}`.toLowerCase().includes(w)))
+        .map((s) => s.id);
+      return [...new Set([...byTitle, ...ids])].slice(0, 10).map((id) => chatView(ctx, id)).filter(Boolean);
+    }),
+
+    define(
+      "start_chat",
+      "Start a coding agent on a task in a project. Only give variant_branch when the user asks for a variant or a new branch: it then works in its own copy of the project on that branch.",
+      z.object({ project: z.string(), task: z.string().min(1).describe("What the agent should do, in the user's words"), variant_branch: z.string().optional() }),
+      async (a) => {
+        const p = project(ctx, a.project);
+        const c = firstChat(ctx, { text: a.task });
+        if (a.variant_branch) {
+          const v = await beginVariantChat(ctx, { project: p.dir, branch: a.variant_branch }, c);
           return { started: true, variant: v.branch, note: "The project is being copied; the chat starts by itself when the copy is ready." };
         }
-        const id = await startChat(ctx, chat.agent, chat.text, p.dir);
+        const id = await startChat(ctx, c.agent, c.text, p.dir);
         return id ? { started: true, chat_id: id } : { started: false, error: `${agentName()} didn't start. Check that it works in a terminal.` };
       },
-    },
-    send_to_chat: {
-      spec: spec("send_to_chat", "Send a message to an existing chat. Get its id from find_chats or list_chats first.", { chat_id: { type: "string" }, message: { type: "string" } }, ["chat_id", "message"]),
-      describe: (a) => {
-        const s = chat(ctx, str(a.chat_id));
-        if (!str(a.message)) throw new ToolError("Give the message to send.");
-        return `Send to “${s.name ?? "Untitled chat"}”: “${str(a.message)}”`;
+      {
+        describe: (a) => {
+          const p = project(ctx, a.project);
+          if (a.variant_branch && !isSafeBranch(a.variant_branch)) throw new ToolError(`"${a.variant_branch}" isn't a valid branch name.`);
+          return a.variant_branch ? `Start ${agentName()} in a new variant of ${p.name} on branch ${a.variant_branch}: “${a.task}”` : `Start ${agentName()} in ${p.name}: “${a.task}”`;
+        },
       },
-      run: async (a) => {
-        const s = chat(ctx, str(a.chat_id));
-        await sendToSession(ctx, s, str(a.message));
+    ),
+
+    define(
+      "send_to_chat",
+      "Send a message to an existing chat. Get its id from find_chats or list_chats first.",
+      z.object({ chat_id: z.string(), message: z.string().min(1) }),
+      async (a) => {
+        const s = chat(ctx, a.chat_id);
+        await sendToSession(ctx, s, a.message);
         return { sent: true, chat_id: s.id };
       },
-    },
-    ask_scout: {
-      spec: spec("ask_scout", "Ask a read-only scout (a database, logs or metrics specialist for one project) a question. Takes a while.", { scout: { type: "string" }, question: { type: "string" } }, [
-        "scout",
-        "question",
-      ]),
-      activity: (a) => `Asking ${scout(ctx, str(a.scout)).name}…`,
-      run: async (a) => {
-        const s = scout(ctx, str(a.scout));
-        const { conversationId } = ctx.scouts.ask(s.id, str(a.question));
+      { describe: (a) => `Send to “${chat(ctx, a.chat_id).name ?? "Untitled chat"}”: “${a.message}”` },
+    ),
+
+    define(
+      "ask_scout",
+      "Ask a read-only scout (a database, logs or metrics specialist for one project) a question. Takes a while.",
+      z.object({ scout: z.string(), question: z.string().min(1) }),
+      async (a) => {
+        const s = scout(ctx, a.scout);
+        const { conversationId } = ctx.scouts.ask(s.id, a.question);
         return { scout: s.name, answer: await ctx.scouts.waitForAnswer(conversationId, 5 * 60_000) };
       },
-    },
-  };
+      { activity: (a) => `Asking ${scout(ctx, a.scout).name}…` },
+    ),
+
+    define(
+      "repo_events",
+      "Recent events on the user's watched GitHub/Bitbucket repos: failed or passed CI pipelines, PR comments, reviews, merge conflicts. Newest first.",
+      z.object({
+        repo: z.string().optional().describe("Repo name, e.g. agenters or owner/agenters"),
+        kind: z.enum(Object.keys(EVENT_KINDS) as [keyof typeof EVENT_KINDS, ...(keyof typeof EVENT_KINDS)[]]).optional().describe("ci_failed for pipeline failures"),
+        limit: z.number().int().min(1).max(30).optional(),
+      }),
+      async (a) => {
+        const wanted = a.repo ? repos(ctx, a.repo) : watchedRepos(ctx);
+        const type = a.kind ? EVENT_KINDS[a.kind] : undefined;
+        const list = ctx.connections
+          .events({ type, limit: 200 })
+          .filter((e) => wanted.includes(e.repo))
+          .slice(0, a.limit ?? 10);
+        return list.length ? list.map(eventView) : { events: [], note: "None in what Agenters has seen. Events arrive as Agenters checks the repos, every few minutes." };
+      },
+    ),
+
+    define(
+      "failure_log",
+      "The end of a failed pipeline's log and its failed steps, to explain why it failed. Get the event id from repo_events.",
+      z.object({ event_id: z.string() }),
+      async (a) => {
+        const e = event(ctx, a.event_id);
+        if (e.type !== "ci.failed") throw new ToolError("That event isn't a failed pipeline.");
+        const { log, logError } = await ctx.connections.failureLog(e);
+        return log ? { pipeline: e.ci?.name, branch: e.ci?.branch, failedSteps: log.steps, logTail: log.log.split("\n").slice(-60).join("\n") } : { error: logError ?? "No log available." };
+      },
+      { activity: () => "Fetching the pipeline log…" },
+    ),
+
+    define(
+      "fix_failure",
+      "Hand a failed pipeline, PR comment/review or merge conflict to a coding agent. It works on a new branch in its own copy of the project; the user reviews and pushes.",
+      z.object({ event_id: z.string() }),
+      async (a) => {
+        const e = event(ctx, a.event_id);
+        const plan = await fixPlan(ctx, e);
+        const { log, logError } = await ctx.connections.failureLog(e);
+        const prompt = buildPrompt(e, { isolated: true, branch: plan.branch, remote: plan.clone.remote, pushTo: plan.branch, newBranch: true, log, logError });
+        const v = await beginVariantChat(ctx, { project: plan.clone.path, branch: plan.branch, from: plan.from }, firstChat(ctx, { text: prompt }));
+        ctx.connections.setHandoff(e.id, { at: new Date().toISOString(), cwd: v.path, worktree: true, remote: plan.clone.remote, pushTo: plan.branch, newBranch: true, variantId: v.id });
+        return { started: true, variant: v.branch, note: "The project is being copied; the agent starts by itself when the copy is ready." };
+      },
+      {
+        describe: async (a) => {
+          const e = event(ctx, a.event_id);
+          const plan = await fixPlan(ctx, e);
+          const what = e.type === "ci.failed" ? `the failed pipeline “${e.ci?.name ?? "CI"}”` : e.type === "pr.conflict" ? `the merge conflict on PR #${e.pr?.number}` : `${e.author ?? "the"}'s ${e.type === "pr.review" ? "review" : "comment"} on PR #${e.pr?.number}`;
+          return `Have ${agentName()} fix ${what} in ${e.repo}, on a new branch ${plan.branch} (from ${plan.from})`;
+        },
+        activity: () => "Preparing the fix…",
+      },
+    ),
+  ];
+  return Object.fromEntries(list.map((t) => [t.lc.name, t]));
 }
