@@ -27,7 +27,8 @@ export function AgentGlyph({
   if (drained !== undefined) {
     const used = Math.min(100, Math.max(0, drained));
     style.backgroundColor = "transparent";
-    style.backgroundImage = `linear-gradient(to bottom, var(--gray) ${used}%, var(--agent-color, var(--accent)) ${used}%)`;
+    // Like a battery: the used part is a faint outline of the logo, what's left is solid brand colour.
+    style.backgroundImage = `linear-gradient(to bottom, color-mix(in srgb, var(--gray) 28%, transparent) ${used}%, var(--agent-color, var(--accent)) ${used}%)`;
   }
   const cls = `agent-glyph ${active ? "active" : ""} ${motion ?? ""} ${className}`;
   if (!brand.icon)

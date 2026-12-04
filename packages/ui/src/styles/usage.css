@@ -12,7 +12,7 @@
 .high .usage-bar i { background: var(--red); }
 .usage-pct { font-variant-numeric: tabular-nums; }
 .high .usage-pct { color: var(--red); }
-.usage-pop { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; width: min(340px, calc(100vw - 32px)); background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px; box-shadow: 0 14px 40px rgb(0 0 0 / 0.18); }
+.usage-pop { position: absolute; left: 50%; transform: translateX(-50%); top: calc(100% + 8px); z-index: 20; width: min(340px, calc(100vw - 32px)); background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px; box-shadow: 0 14px 40px rgb(0 0 0 / 0.18); }
 .usage-pop-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .usage-plan { font-size: 12.5px; color: var(--muted); margin: 0 0 10px; }
 .usage-row { margin-bottom: 12px; }

@@ -47,7 +47,7 @@ export function UsageMeter({ api }: { api: Api }) {
     <div className="usage" ref={box} style={{ "--agent-color": agents.brand(usage.agent).color } as CSSProperties}>
       <button className="usage-chip usage-glyph" onClick={() => setOpen(!open)} aria-expanded={open} title={summary} aria-label={summary}>
         {limits.length ? (
-          <AgentGlyph brand={agents.brand(usage.agent)} size={22} active drained={worst!.percent} />
+          <AgentGlyph brand={agents.brand(usage.agent)} size={26} active drained={worst!.percent} />
         ) : (
           <span className="usage-mini-label">Usage</span>
         )}
