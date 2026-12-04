@@ -185,6 +185,8 @@ export interface VariantInfo {
   closedAt?: string;
   /** Remote branch it was pushed to on converge. */
   pushedTo?: string;
+  /** The copy includes git-ignored files (node_modules, .env, builds). Without them it's faster to make, but needs a reinstall to run. */
+  withIgnored?: boolean;
   /** While preparing (and starting its first chat): the current step. */
   step?: VariantStep;
   /** A first chat starts by itself once the copy is ready. Cleared when it has (see sessionId) or couldn't. */

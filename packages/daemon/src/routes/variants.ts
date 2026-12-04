@@ -15,6 +15,8 @@ export function variantRoutes(r: Router, ctx: DaemonContext) {
     // Live state (uncommitted files, commits) only for the active ones; the rest are history.
     return { variants: await Promise.all(list.map((v) => (v.status === "active" ? variants.withState(v) : v))), root: root() };
   });
+  /** Branches a variant can start from. */
+  r.get("/api/variants/branches", async ({ url }) => variants.branches(url.searchParams.get("project") ?? ""));
   r.get("/api/variants/:id", async ({ params }) => {
     const v = variants.get(params.id!);
     if (!v) throw new HttpError(404, "no such variant");
@@ -25,9 +27,9 @@ export function variantRoutes(r: Router, ctx: DaemonContext) {
    * `chat`, its first chat starts by itself in the copy once it's ready, even if nobody is watching.
    */
   r.post("/api/variants", async ({ req }) => {
-    const b = await jsonBody<{ project?: unknown; branch?: unknown; start?: unknown; chat?: { agent?: unknown; text?: unknown; images?: unknown; mode?: unknown } }>(req, MAX_CHAT_BODY);
+    const b = await jsonBody<{ project?: unknown; branch?: unknown; from?: unknown; withIgnored?: unknown; chat?: { agent?: unknown; text?: unknown; images?: unknown; mode?: unknown } }>(req, MAX_CHAT_BODY);
     const chat = b.chat && firstChat(b.chat);
-    const { variant, ready } = await variants.begin({ project: b.project, branch: b.branch, start: b.start, pendingChat: !!chat });
+    const { variant, ready } = await variants.begin({ project: b.project, branch: b.branch, from: b.from, withIgnored: b.withIgnored, pendingChat: !!chat });
     ready.then(
       (v) => chat && startChat(v, chat),
       (e: Error) => ctx.log(`variant ${variant.id}: ${e.message}`),

@@ -65,12 +65,12 @@ describe("variants", () => {
     expect((await call("POST", "/api/variants", { project: tmp, branch: "x" })).status).toBe(400); // not a repo
 
     // Creating returns at once; the copy is made in the background.
-    const started = (await call("POST", "/api/variants", { project, branch: "fix/login" })).body;
+    const started = (await call("POST", "/api/variants", { project, branch: "fix/login", withIgnored: true })).body;
     expect(started).toMatchObject({ status: "preparing", step: "copying", branch: "fix/login", project });
     const v = await until(async () => (await call("GET", `/api/variants/${started.id}`)).body, (x) => x.status === "active");
     expect(v).toMatchObject({ status: "active", branch: "fix/login", from: "main", project });
     expect(v.path.startsWith(root + "/shop-")).toBe(true);
-    // Clean tree on the new branch; ignored files (deps, .env) came along; the user's work stayed home.
+    // Clean tree on the new branch; ignored files (deps, .env) came along when asked; the user's work stayed home.
     expect(fs.readFileSync(path.join(v.path, "app.js"), "utf8")).toBe("v1\n");
     expect(fs.existsSync(path.join(v.path, "scratch.txt"))).toBe(false);
     expect(fs.existsSync(path.join(v.path, "node_modules/dep/index.js"))).toBe(true);
@@ -78,6 +78,16 @@ describe("variants", () => {
     expect(g(v.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("fix/login");
     expect(fs.readFileSync(path.join(project, "app.js"), "utf8")).toContain("uncommitted");
     expect(g(project, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
+    // By default ignored files are left out: only .git is copied and git writes the tracked files.
+    const lean = (await call("POST", "/api/variants", { project, branch: "fix/lean" })).body;
+    const leanReady = await until(async () => (await call("GET", `/api/variants/${lean.id}`)).body, (x) => x.status === "active");
+    expect(fs.readFileSync(path.join(leanReady.path, "app.js"), "utf8")).toBe("v1\n");
+    expect(fs.existsSync(path.join(leanReady.path, "node_modules"))).toBe(false);
+    expect(fs.existsSync(path.join(leanReady.path, ".env"))).toBe(false);
+    expect(fs.existsSync(path.join(leanReady.path, "scratch.txt"))).toBe(false);
+    expect(g(leanReady.path, "remote", "get-url", "origin")).toBe(remote);
+    expect(g(leanReady.path, "status", "--porcelain")).toBe("");
+    expect((await call("POST", `/api/variants/${lean.id}/discard`, {})).status).toBe(200);
     // Chats in the copy belong to the original project.
     expect(projectDirFor(path.join(v.path, "src"))).toBe(project);
 
@@ -184,5 +194,70 @@ describe("variants in the background", () => {
     ok.recover();
     expect(ok.get(pending.variant.id)).toMatchObject({ status: "failed", error: expect.stringContaining("stopped") });
     expect(fs.existsSync(pending.variant.path)).toBe(false);
+  });
+});
+
+describe("variant start branch", () => {
+  it("starts from a local branch, a branch only on the remote, or refuses a wrong one before copying", async () => {
+    const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "variants-from-")));
+    const remote = path.join(tmp, "remote.git");
+    g(tmp, "init", "--bare", "-q", remote);
+    const project = path.join(tmp, "app");
+    fs.mkdirSync(project);
+    g(project, "init", "-q");
+    fs.writeFileSync(path.join(project, "a.txt"), "main\n");
+    g(project, "add", ".");
+    g(project, "commit", "-qm", "init");
+    g(project, "remote", "add", "origin", remote);
+    g(project, "push", "-q", "origin", "main");
+    // An unpushed local commit on main: starting from "main" means origin/main, without it.
+    fs.writeFileSync(path.join(project, "local.txt"), "unpushed\n");
+    g(project, "add", ".");
+    g(project, "commit", "-qm", "unpushed");
+    g(project, "stash", "list");
+    fs.writeFileSync(path.join(project, "a.txt"), "stashed\n");
+    g(project, "stash", "-q");
+    g(project, "switch", "-q", "-c", "dev");
+    fs.writeFileSync(path.join(project, "a.txt"), "dev\n");
+    g(project, "commit", "-qam", "dev work");
+    g(project, "switch", "-q", "main");
+    // A teammate pushes "release"; this clone has never fetched it.
+    const other = path.join(tmp, "other");
+    g(tmp, "clone", "-q", remote, other);
+    g(other, "switch", "-q", "-c", "release");
+    fs.writeFileSync(path.join(other, "a.txt"), "release\n");
+    g(other, "commit", "-qam", "release work");
+    g(other, "push", "-q", "origin", "release");
+
+    const svc = new VariantService(path.join(tmp, "variants.json"), () => path.join(tmp, "root"), () => {}, () => {});
+    const read = (v: { path: string }) => fs.readFileSync(path.join(v.path, "a.txt"), "utf8");
+
+    await expect(svc.begin({ project, branch: "x1", from: "nope" })).rejects.toThrow(/no branch "nope" in this project or on origin/);
+    expect(svc.list()).toHaveLength(0); // nothing was copied or recorded
+    await expect(svc.begin({ project, branch: "x1", from: "--upload-pack=evil" })).rejects.toThrow(/isn't a valid start branch/);
+
+    const fromDev = await svc.create({ project, branch: "x1", from: "dev" });
+    expect(read(fromDev)).toBe("dev\n");
+    expect(fromDev.from).toBe("dev");
+
+    const fromRelease = await svc.create({ project, branch: "x2", from: "release" });
+    expect(read(fromRelease)).toBe("release\n");
+    expect(fromRelease.from).toBe("origin/release");
+    expect(g(fromRelease.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("x2");
+
+    const fromMain = await svc.create({ project, branch: "x3", from: "main" });
+    expect(fromMain.from).toBe("origin/main");
+    expect(read(fromMain)).toBe("main\n");
+    expect(fs.existsSync(path.join(fromMain.path, "local.txt"))).toBe(false); // the remote's main, not the local one
+    expect(g(fromMain.path, "stash", "list")).toBe(""); // the copy's stashes are dropped
+    expect(g(project, "stash", "list")).not.toBe(""); // the project's own stay
+
+    const fromCurrent = await svc.create({ project, branch: "x4" });
+    expect(fs.existsSync(path.join(fromCurrent.path, "local.txt"))).toBe(true); // empty: the project's current commit
+
+    // Now fetched, "release" is listed alongside the local branches.
+    g(project, "fetch", "-q", "origin");
+    expect((await svc.branches(project)).branches).toEqual(expect.arrayContaining(["main", "dev", "release"]));
+    expect((await svc.branches(project)).current).toBe("main");
   });
 });

@@ -14,6 +14,16 @@ import { findGitRoot, platform, readJson, toStoredPath, writeJson, type VariantI
 import { git, isSafeBranch, slugify, protectedBranches, pushHead, pushRemote } from "./githost/git.js";
 import { HttpError } from "./http.js";
 
+/** A resolved start point: what to branch from, and a remote branch to fetch first. */
+interface Source {
+  ref: string;
+  label: string;
+  fetch?: { remote: string; branch: string; required?: boolean };
+}
+
+/** Writing out or cleaning a large tree can take minutes. */
+const SLOW_GIT_MS = 10 * 60_000;
+
 const stamp = (d: Date) => d.toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
 
 export class VariantService {
@@ -91,18 +101,25 @@ export class VariantService {
     project: string,
     dir: string,
     branch: string,
-    opts: { start?: "head" | "default"; existing?: boolean },
+    opts: { from?: Source; existing?: boolean; withIgnored?: boolean },
     onStep: (step: VariantStep) => void = () => {},
   ): Promise<{ baseSha: string; from?: string }> {
     fs.mkdirSync(this.root(), { recursive: true });
-    const from = await git(project, ["rev-parse", "--abbrev-ref", "HEAD"], 5000).catch(() => undefined);
+    const current = await git(project, ["rev-parse", "--abbrev-ref", "HEAD"], 5000).catch(() => undefined);
     onStep("copying");
-    await platform.cloneDir(project, dir);
+    // The whole folder (ignored files included, so it runs without reinstalling), or only the repository,
+    // whose files the reset below writes out: much faster when node_modules and builds are most of the project.
+    if (opts.withIgnored) await platform.cloneDir(project, dir);
+    else {
+      fs.mkdirSync(dir);
+      await platform.cloneDir(path.join(project, ".git"), path.join(dir, ".git"));
+    }
     try {
-      // A clean tree: drop the uncommitted changes that came along. Ignored files (node_modules, .env) stay.
+      // A clean slate: drop the uncommitted changes and stashes that came along (the copy's own; the project's stay).
       onStep("cleaning");
-      await git(dir, ["reset", "--hard", "--quiet"]);
-      await git(dir, ["clean", "-fd", "--quiet"]);
+      await git(dir, ["reset", "--hard", "--quiet"], SLOW_GIT_MS);
+      await git(dir, ["clean", "-fd", "--quiet"], SLOW_GIT_MS);
+      await git(dir, ["stash", "clear"]);
       onStep("branch");
       const remote = (await pushRemote(dir).catch(() => undefined))?.name;
       if (opts.existing) {
@@ -110,18 +127,58 @@ export class VariantService {
         if (!local && remote) await git(dir, ["fetch", "--no-tags", remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`]);
         await git(dir, local ? ["switch", "--quiet", branch] : ["switch", "--quiet", "-c", branch, "--track", `${remote}/${branch}`]);
       } else {
-        let start = "HEAD";
-        if (opts.start === "default" && remote) {
-          await git(dir, ["fetch", "--no-tags", remote]);
-          start = (await git(dir, ["symbolic-ref", "--short", `refs/remotes/${remote}/HEAD`], 5000).catch(() => `${remote}/main`)).trim();
+        const src = opts.from;
+        // A remote start branch: fetch it so the variant starts from its latest commit. If it was only found on
+        // the remote, the fetch must work; otherwise an offline copy starts from what was fetched before.
+        if (src?.fetch) {
+          const got = git(dir, ["fetch", "--no-tags", src.fetch.remote, `+refs/heads/${src.fetch.branch}:refs/remotes/${src.fetch.remote}/${src.fetch.branch}`]);
+          await (src.fetch.required ? got : got.catch(() => undefined));
         }
-        await git(dir, ["switch", "--quiet", "-c", branch, start]);
+        await git(dir, ["switch", "--quiet", "--no-track", "-c", branch, src?.ref ?? "HEAD"]);
       }
+      const from = opts.from?.label ?? current;
       return { baseSha: await git(dir, ["rev-parse", "HEAD"], 5000), from: from === "HEAD" ? undefined : from };
     } catch (e) {
       platform.removeDir(dir);
       throw e;
     }
+  }
+
+  /** The project's branches (local first, then ones only on its remote), for picking where a variant starts. */
+  async branches(project: string): Promise<{ current?: string; branches: string[] }> {
+    const root = findGitRoot(project);
+    if (!root) throw new HttpError(400, "Not a git repository.");
+    const refs = async (prefix: string) => (await git(root, ["for-each-ref", "--format=%(refname:short)", prefix], 10_000).catch(() => "")).split("\n").filter(Boolean);
+    const remote = (await pushRemote(root).catch(() => undefined))?.name;
+    const local = await refs("refs/heads");
+    const onRemote = remote ? (await refs(`refs/remotes/${remote}`)).filter((r) => r !== `${remote}/HEAD` && r !== remote).map((r) => r.slice(remote.length + 1)) : [];
+    const current = await git(root, ["rev-parse", "--abbrev-ref", "HEAD"], 5000).catch(() => undefined);
+    return { current: current === "HEAD" ? undefined : current, branches: [...new Set([...local, ...onRemote])] };
+  }
+
+  /**
+   * Where a new variant starts: empty means the project's current commit. Otherwise the branch as it is on the
+   * remote (fetched when the copy is made, so it's the latest), else a local-only branch, else a tag or commit.
+   * Checked before anything is copied.
+   */
+  private async resolveFrom(root: string, from: unknown): Promise<Source | undefined> {
+    const name = typeof from === "string" ? from.trim() : "";
+    if (!name) return undefined;
+    if (!isSafeBranch(name)) throw new HttpError(400, `"${name}" isn't a valid start branch name.`);
+    const has = (ref: string) => git(root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], 5000).then(() => true, () => false);
+    const remote = (await pushRemote(root).catch(() => undefined))?.name;
+    const onRemote = remote && name.startsWith(`${remote}/`) ? name.slice(remote.length + 1) : name;
+    if (remote) {
+      const viaRemote = { ref: `${remote}/${onRemote}`, label: `${remote}/${onRemote}` };
+      // Fetched before: fetch again for the latest, or use what's there when offline.
+      if (await has(`refs/remotes/${remote}/${onRemote}`)) return { ...viaRemote, fetch: { remote, branch: onRemote } };
+      // Never fetched: ask the remote (a branch a teammate just pushed); then the fetch must work.
+      const listed = await git(root, ["ls-remote", "--heads", remote, `refs/heads/${onRemote}`], 15_000).catch(() => "");
+      if (listed.trim()) return { ...viaRemote, fetch: { remote, branch: onRemote, required: true } };
+    }
+    if (await has(`refs/heads/${name}`)) return { ref: name, label: name }; // only local
+    if (await has(name)) return { ref: name, label: name }; // a tag or a commit
+    throw new HttpError(400, `There's no branch "${name}" in this project${remote ? ` or on ${remote}` : ""}. Check the start branch.`);
   }
 
   /** Change some fields of a variant and tell the UI. */
@@ -140,7 +197,7 @@ export class VariantService {
   }
 
   /** Make a variant and wait until its copy is ready. */
-  async create(b: { project?: unknown; branch?: unknown; start?: unknown; existing?: unknown }): Promise<VariantInfo> {
+  async create(b: { project?: unknown; branch?: unknown; from?: unknown; existing?: unknown; withIgnored?: unknown }): Promise<VariantInfo> {
     return (await this.begin(b)).ready;
   }
 
@@ -148,7 +205,7 @@ export class VariantService {
    * Check the request, record the variant as preparing, and make its copy in the background (copying a large
    * project takes a while). `ready` settles when the copy is usable, or fails (the variant is then "failed").
    */
-  async begin(b: { project?: unknown; branch?: unknown; start?: unknown; existing?: unknown; pendingChat?: boolean }): Promise<{ variant: VariantInfo; ready: Promise<VariantInfo> }> {
+  async begin(b: { project?: unknown; branch?: unknown; from?: unknown; existing?: unknown; withIgnored?: unknown; pendingChat?: boolean }): Promise<{ variant: VariantInfo; ready: Promise<VariantInfo> }> {
     const project = typeof b.project === "string" ? b.project : "";
     const root = project && findGitRoot(project);
     if (!root) throw new HttpError(400, "Variants need a git repository: pick a project folder inside one.");
@@ -162,9 +219,10 @@ export class VariantService {
     }
     if ((await protectedBranches(root, "origin").catch(() => new Set(["main", "master"]))).has(branch) && !existing)
       throw new HttpError(400, `${branch} is a protected branch; variants work on their own branch.`);
-    const v: VariantInfo = { id: crypto.randomBytes(5).toString("hex"), project: toStoredPath(root), path: this.newDir(root, branch), branch, baseSha: "", createdAt: new Date().toISOString(), status: "preparing", step: "copying", pendingChat: b.pendingChat || undefined };
+    const from = existing ? undefined : await this.resolveFrom(root, b.from);
+    const v: VariantInfo = { id: crypto.randomBytes(5).toString("hex"), project: toStoredPath(root), path: this.newDir(root, branch), branch, baseSha: "", createdAt: new Date().toISOString(), status: "preparing", step: "copying", pendingChat: b.pendingChat || undefined, withIgnored: b.withIgnored === true || undefined };
     this.save(v);
-    const ready = this.materialize(root, v.path, branch, { start: b.start === "default" ? "default" : "head", existing }, (step) => this.patch(v.id, { step })).then(
+    const ready = this.materialize(root, v.path, branch, { from, existing, withIgnored: v.withIgnored }, (step) => this.patch(v.id, { step })).then(
       (m) => {
         this.log(`variant ${v.id}: ${branch} at ${v.path}`);
         return this.patch(v.id, { status: "active", step: v.pendingChat ? "starting" : undefined, baseSha: m.baseSha, from: m.from });
@@ -245,7 +303,7 @@ export class VariantService {
     const dir = this.newDir(v.project, v.branch);
     let m;
     try {
-      m = await this.materialize(v.project, dir, v.branch, { existing: hasBranch, start: "head" });
+      m = await this.materialize(v.project, dir, v.branch, { existing: hasBranch, withIgnored: v.withIgnored });
     } catch (e) {
       throw new HttpError(400, `Couldn't reopen the variant: ${(e as Error).message}`);
     }

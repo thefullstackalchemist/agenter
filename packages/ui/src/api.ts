@@ -282,8 +282,12 @@ export class Api {
     return this.req<{ variants: VariantInfo[]; root: string }>(`/api/variants${project ? `?project=${encodeURIComponent(project)}` : ""}`);
   }
   /** Returns at once (status "preparing"); with `chat`, its first chat starts by itself when the copy is ready. */
-  createVariant(body: { project: string; branch: string; start?: "head" | "default"; chat?: { agent?: string; text: string; images?: { mediaType: string; data: string }[]; mode?: string } }) {
+  createVariant(body: { project: string; branch: string; from?: string; withIgnored?: boolean; chat?: { agent?: string; text: string; images?: { mediaType: string; data: string }[]; mode?: string } }) {
     return this.req<VariantInfo>("/api/variants", { method: "POST", body: JSON.stringify(body) });
+  }
+  /** Branches a variant of `project` can start from (local first, then ones only on its remote). */
+  variantBranches(project: string) {
+    return this.req<{ current?: string; branches: string[] }>(`/api/variants/branches?project=${encodeURIComponent(project)}`);
   }
   variant(id: string) {
     return this.req<VariantInfo>(`/api/variants/${encodeURIComponent(id)}`);
