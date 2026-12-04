@@ -9,13 +9,16 @@ import { projectDirFor } from "../services/projects.js";
 export function miscRoutes(r: Router, ctx: DaemonContext) {
   const { store, config } = ctx;
 
-  r.get("/api/projects", () => {
+  // ?agent=<id>: only projects with that agent's chats (counts are of its chats). `agents`: chats per agent.
+  r.get("/api/projects", ({ url }) => {
     const live = ctx.live.list();
+    const agent = url.searchParams.get("agent") ?? undefined;
     return {
-      projects: store.listProjects().map((p) => ({
+      agents: store.agentCounts(),
+      projects: store.listProjects(agent).map((p) => ({
         ...p,
         name: path.posix.basename(p.project_dir) || p.project_dir,
-        live: live.filter((l) => projectDirFor(l.cwd) === p.project_dir).length,
+        live: live.filter((l) => projectDirFor(l.cwd) === p.project_dir && (!agent || l.agent === agent)).length,
       })),
     };
   });

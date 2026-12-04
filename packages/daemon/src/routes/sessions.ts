@@ -28,7 +28,7 @@ export function sessionRoutes(r: Router, ctx: DaemonContext) {
     const p = url.searchParams;
     const active = p.get("active") === "1";
     let sessions = store
-      .listSessions({ q: p.get("q") ?? undefined, status: (p.get("status") ?? undefined) as never, projectDir: p.getAll("project"), limit: Number(p.get("limit")) || 500 })
+      .listSessions({ q: p.get("q") ?? undefined, status: (p.get("status") ?? undefined) as never, agent: p.get("agent") ?? undefined, projectDir: p.getAll("project"), limit: Number(p.get("limit")) || 500 })
       .map(ctx.decorate);
     if (active) sessions = sessions.filter((s) => isActive(s.activity));
     return { sessions };

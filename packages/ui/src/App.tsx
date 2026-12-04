@@ -5,6 +5,7 @@ import { SessionView } from "./SessionView";
 import { SearchView } from "./SearchView";
 import { ThemeSwitch } from "./ThemeSwitch";
 import { ProjectsBar } from "./ProjectsBar";
+import { AgentTabs } from "./AgentTabs";
 import { NewChat } from "./NewChat";
 import { UsageMeters } from "./UsageMeter";
 import { HubLogo as Logo } from "./components/HubLogo";
@@ -48,6 +49,9 @@ export const go = {
 };
 
 const PROJECT_KEY = "agenters.projects";
+/** The agent tab you picked (null: all agents). */
+const AGENT_KEY = "agenters.agent";
+
 function loadProjects(): string[] {
   try {
     const v = JSON.parse(localStorage.getItem(PROJECT_KEY) ?? "[]");
@@ -134,6 +138,23 @@ export function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjects, setSelectedProjects] = useState<string[]>(loadProjects);
+  const [selectedAgent, setSelectedAgent] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(AGENT_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [agentCounts, setAgentCounts] = useState<{ agent: string; sessions: number }[]>([]);
+  const chooseAgent = (agent: string | null) => {
+    setSelectedAgent(agent);
+    try {
+      if (agent) localStorage.setItem(AGENT_KEY, agent);
+      else localStorage.removeItem(AGENT_KEY);
+    } catch {
+      /* ignore */
+    }
+  };
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [hooksMissing, setHooksMissing] = useState<string[]>([]);
@@ -165,12 +186,18 @@ export function App() {
 
   const loadAll = useCallback(() => {
     if (!api) return;
-    api.sessions({ projects: selectedProjects }).then(
+    const agent = selectedAgent ?? undefined;
+    api.sessions({ projects: selectedProjects, agent }).then(
       (s) => (setSessions(s), setError(null)),
       (e: Error) => setError(e.message),
     );
-    api.projects().then(setProjects, () => {});
-  }, [api, selectedProjects]);
+    api.projectsByAgent(agent).then((r) => {
+      setProjects(r.projects);
+      setAgentCounts(r.agents);
+      // The agent has no chats any more (deleted): back to all agents.
+      if (agent && !r.agents.some((a) => a.agent === agent)) chooseAgent(null);
+    }, () => {});
+  }, [api, selectedProjects, selectedAgent]);
   useEffect(loadAll, [loadAll]);
 
   useEffect(() => {
@@ -284,6 +311,7 @@ export function App() {
         </span>
         <ThemeSwitch />
       </header>
+      <AgentTabs counts={agentCounts} selected={selectedAgent} onChange={chooseAgent} />
       <ProjectsBar projects={projects} selected={selectedProjects} onChange={chooseProjects} />
 
       {error && <div className="banner">Could not reach the daemon: {error}</div>}

@@ -114,3 +114,13 @@ button.project-pill:hover { filter: brightness(0.96); }
 }
 .status-select select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Agent tabs: group chats by agent, above the project chips. */
+.agent-tabs { display: flex; gap: 4px; padding: 8px 20px 0; background: var(--surface); overflow-x: auto; scrollbar-width: thin; }
+.agent-tab {
+  flex: none; display: flex; align-items: center; gap: 7px; border: 0; border-bottom: 2px solid transparent; background: transparent;
+  padding: 6px 12px 8px; font-weight: 800; font-size: 13.5px; color: var(--muted); border-radius: 0;
+}
+.agent-tab:hover { color: var(--text); }
+.agent-tab.active { color: var(--text); border-bottom-color: var(--accent, var(--text)); }
+.agent-tab .count { font-weight: 700; opacity: 0.65; }

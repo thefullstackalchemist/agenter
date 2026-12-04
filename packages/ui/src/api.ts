@@ -211,6 +211,10 @@ export class Api {
   projects() {
     return this.req<{ projects: Project[] }>("/api/projects").then((r) => r.projects);
   }
+  /** Projects with one agent's chats (all agents' when none), and how many chats each agent has. */
+  projectsByAgent(agent?: string) {
+    return this.req<{ projects: Project[]; agents: { agent: string; sessions: number }[] }>(`/api/projects${agent ? `?agent=${encodeURIComponent(agent)}` : ""}`);
+  }
   transcript(id: string) {
     return this.req<{ messages: ChatMessage[] | null }>(`/api/sessions/${encodeURIComponent(id)}/transcript`).then((r) => r.messages);
   }
@@ -396,9 +400,10 @@ export class Api {
     return this.req<{ ok: boolean }>(`/api/scouts/${encodeURIComponent(id)}/conversations/${encodeURIComponent(cid)}/${action}`, { method: "POST" });
   }
 
-  sessions(params: { status?: string; projects?: string[] } = {}) {
+  sessions(params: { status?: string; projects?: string[]; agent?: string } = {}) {
     const q = new URLSearchParams();
     if (params.status) q.set("status", params.status);
+    if (params.agent) q.set("agent", params.agent);
     for (const p of params.projects ?? []) q.append("project", p);
     q.set("limit", "500");
     return this.req<{ sessions: Session[] }>(`/api/sessions?${q}`).then((r) => r.sessions);
